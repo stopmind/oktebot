@@ -5,7 +5,7 @@ use crate::{
 use futures::{TryStreamExt, stream::StreamExt};
 use log::info;
 use serde::Serialize;
-use sqlx::{Error, FromRow, SqlitePool, migrate::Migrator, sqlite::SqliteConnectOptions};
+use sqlx::{migrate::Migrator, Error, FromRow, PgPool, Type};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -27,7 +27,7 @@ pub enum IdError {
     #[error("user not found: {0}")]
     UserNotFound(UserId),
     #[error("invalid role id: {0}")]
-    InvalidRole(i64),
+    InvalidRole(i32),
 }
 
 impl IdError {
@@ -60,11 +60,11 @@ impl Display for Role {
 }
 
 impl Role {
-    const fn from_db(val: i64) -> IdResult<Role> {
+    const fn from_db(val: i32) -> IdResult<Role> {
         macro_rules! chk {
             ($($i:ident),*) => {
                 match val {
-                    $(x if x == $i as i64 => Ok($i),)*
+                    $(x if x == $i as i32 => Ok($i),)*
                     x => Err(IdError::InvalidRole(x))
                 }
             };
@@ -74,8 +74,24 @@ impl Role {
         chk!(Admin, OknoUnit)
     }
 
-    const fn to_db(self) -> i64 {
-        self as i64
+    const fn to_db(self) -> i32 {
+        self as i32
+    }
+}
+
+#[derive(Copy, Clone, Type)]
+#[sqlx(transparent)]
+pub struct UserIdDb(i64);
+
+impl From<UserIdDb> for UserId {
+    fn from(value: UserIdDb) -> Self {
+        UserId(value.0 as u64)
+    }
+}
+
+impl From<UserId> for UserIdDb {
+    fn from(id: UserId) -> Self {
+        UserIdDb(id.0 as i64)
     }
 }
 
@@ -87,7 +103,7 @@ pub struct UserInfo {
     pub roles: BTreeSet<Role>,
     #[allow(dead_code)]
     pub is_banned: bool,
-    pub reputation: i64,
+    pub reputation: i32,
     pub bio: Option<String>,
 }
 
@@ -216,38 +232,32 @@ pub enum IdEvent {
 }
 
 pub struct OknoId {
-    pool: SqlitePool,
+    pool: PgPool,
     config: Arc<Config>,
     users_names: Mutex<UsersNames>,
     events_sender: broadcast::Sender<IdEvent>,
 }
 
-pub type DropId = i64;
+pub type DropId = i32;
 
 //noinspection ALL
 static MIGRATOR: Migrator = sqlx::migrate!();
 
 impl OknoId {
     pub async fn open(config: Arc<Config>) -> IdResult<Self> {
-        let path = config.storage.join("id.db");
-        let pool = SqlitePool::connect_with(
-            SqliteConnectOptions::new()
-                .create_if_missing(true)
-                .filename(path),
-        )
-        .await?;
+        let pool = PgPool::connect(config.db_url.as_str()).await?;
 
         MIGRATOR.run(&pool).await?;
 
         let mut username_to_id = HashMap::new();
         let mut id_to_username = HashMap::new();
 
-        let users = sqlx::query_as::<'_, _, (i64, String)>("SELECT id, username FROM users")
+        let users = sqlx::query_as::<'_, _, (UserIdDb, String)>("SELECT id, username FROM users")
             .fetch_all(&pool)
             .await?;
 
         for (id, username) in users {
-            let id = UserId(id as u64);
+            let id: UserId = id.into();
             username_to_id.insert(username.clone(), id);
             id_to_username.insert(id, username);
         }
@@ -264,17 +274,17 @@ impl OknoId {
         })
     }
 
-    async fn load_users_names(db: &SqlitePool) -> IdResult<UsersNames> {
+    async fn load_users_names(db: &PgPool) -> IdResult<UsersNames> {
         let mut names = UsersNames::default();
 
-        let rows = sqlx::query_as::<_, (u64, Option<String>, String)>(
+        let rows = sqlx::query_as::<_, (UserIdDb, Option<String>, String)>(
             "SELECT id, username, firstname FROM users",
         )
         .fetch_all(db)
         .await?;
 
         for (id, username, firstname) in rows {
-            names.add(UserId(id), username.as_deref(), firstname.as_str());
+            names.add(id.into(), username.as_deref(), firstname.as_str());
         }
 
         Ok(names)
@@ -293,9 +303,9 @@ impl OknoId {
         }
 
         sqlx::query(
-            "INSERT INTO users (id, reputation, bio, username, firstname) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO users (id, reputation, bio, username, firstname) VALUES ($1, $2, $3, $4, $5)",
         )
-        .bind(id.0 as i64)
+        .bind(UserIdDb::from(id))
         .bind(info.reputation)
         .bind(info.bio)
         .bind(info.username)
@@ -318,10 +328,10 @@ impl OknoId {
         };
 
         if updated {
-            sqlx::query("UPDATE users SET username = ?, firstname = ? WHERE id = ?")
-                .bind(id.0 as i64)
+            sqlx::query("UPDATE users SET username = $1, firstname = $2 WHERE id = $3")
                 .bind(username)
                 .bind(first_name)
+                .bind(UserIdDb::from(id))
                 .execute(&self.pool)
                 .await?;
         }
@@ -346,9 +356,9 @@ impl OknoId {
     }
 
     pub async fn set_bio(&self, id: UserId, bio: Option<&str>) -> IdResult<()> {
-        let affected = sqlx::query("UPDATE users SET bio = ? WHERE id = ?")
+        let affected = sqlx::query("UPDATE users SET bio = $1 WHERE id = $2")
             .bind(bio)
-            .bind(id.0 as i64)
+            .bind(UserIdDb::from(id))
             .execute(&self.pool)
             .await?
             .rows_affected();
@@ -362,9 +372,9 @@ impl OknoId {
 
     pub async fn get_user_info(&self, id: UserId) -> IdResult<UserInfo> {
         let (username, first_name, reputation, bio, is_banned) = sqlx::query_as(
-            "SELECT username, firstname, reputation, bio, banned FROM users WHERE id = ?",
+            "SELECT username, firstname, reputation, bio, banned FROM users WHERE id = $1",
         )
-        .bind(id.0 as i64)
+        .bind(UserIdDb::from(id))
         .fetch_one(&self.pool)
         .await
         .map_err(|e| IdError::map_user_not_found(e, id))?;
@@ -383,17 +393,17 @@ impl OknoId {
         self.config.super_admins.contains(&id)
     }
 
-    pub async fn add_reputation(&self, id: UserId, val: i64) -> IdResult<i64> {
-        let result = sqlx::query_as::<'_, _, (i64,)>(
+    pub async fn add_reputation(&self, id: UserId, val: i32) -> IdResult<i32> {
+        let result = sqlx::query_as::<'_, _, (_,)>(
             "\
                 UPDATE users \
-                SET reputation = reputation + ? \
-                WHERE id = ? \
+                SET reputation = reputation + $1 \
+                WHERE id = $2 \
                 RETURNING reputation \
                 ",
         )
         .bind(val)
-        .bind(id.0 as i64)
+        .bind(UserIdDb::from(id))
         .fetch_one(&self.pool)
         .await
         .map_err(|e| IdError::map_user_not_found(e, id))?;
@@ -402,8 +412,8 @@ impl OknoId {
     }
 
     pub async fn get_roles(&self, id: UserId) -> IdResult<BTreeSet<Role>> {
-        let raw_ids = sqlx::query_as("SELECT role FROM users_roles WHERE user_id = ?")
-            .bind(id.0 as i64)
+        let raw_ids = sqlx::query_as("SELECT role FROM users_roles WHERE user_id = $1")
+            .bind(UserIdDb::from(id))
             .fetch_all(&self.pool)
             .await?;
 
@@ -421,8 +431,8 @@ impl OknoId {
     /// returns true if user didn't have role
     pub async fn give_role(&self, id: UserId, role: Role) -> IdResult<bool> {
         Ok(
-            sqlx::query("INSERT OR IGNORE INTO users_roles (user_id, role) VALUES (?, ?)")
-                .bind(id.0 as i64)
+            sqlx::query("INSERT INTO users_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+                .bind(UserIdDb::from(id))
                 .bind(role.to_db())
                 .execute(&self.pool)
                 .await?
@@ -433,8 +443,8 @@ impl OknoId {
     /// returns true if user did have role
     pub async fn take_role(&self, id: UserId, role: Role) -> IdResult<bool> {
         Ok(
-            sqlx::query("DELETE FROM users_roles WHERE user_id = ? AND role = ?")
-                .bind(id.0 as i64)
+            sqlx::query("DELETE FROM users_roles WHERE user_id = $1 AND role = $2")
+                .bind(UserIdDb::from(id))
                 .bind(role.to_db())
                 .execute(&self.pool)
                 .await?
@@ -444,9 +454,9 @@ impl OknoId {
     }
     pub async fn check_role(&self, id: UserId, role: Role) -> IdResult<bool> {
         let (has_role,) = sqlx::query_as(
-            "SELECT EXISTS(SELECT 1 FROM users_roles WHERE user_id = ? AND role = ?)",
+            "SELECT EXISTS(SELECT 1 FROM users_roles WHERE user_id = $1 AND role = $2)",
         )
-        .bind(id.0 as i64)
+        .bind(UserIdDb::from(id))
         .bind(role.to_db())
         .fetch_one(&self.pool)
         .await?;
@@ -462,14 +472,14 @@ impl OknoId {
         &self,
         offset: u32,
         limit: u32,
-    ) -> IdResult<Vec<(UserId, i64, Names<'static>)>> {
-        sqlx::query_as("SELECT id, reputation FROM users ORDER BY reputation DESC LIMIT ? OFFSET ?")
-            .bind(limit)
-            .bind(offset)
+    ) -> IdResult<Vec<(UserId, i32, Names<'static>)>> {
+        sqlx::query_as("SELECT id, reputation FROM users ORDER BY reputation DESC LIMIT $1 OFFSET $2")
+            .bind(limit as i32)
+            .bind(offset as i32)
             .fetch(&self.pool)
             .map(|res| {
                 let (id, rep) = res?;
-                let id = UserId(id);
+                let id = UserIdDb::into(id);
                 Ok((id, rep, self.get_user_names(id).ok_or(UserNotFound(id))?))
             })
             .try_collect()
@@ -477,23 +487,23 @@ impl OknoId {
     }
 
     pub async fn get_users_by_role(&self, role: Role) -> IdResult<Vec<UserId>> {
-        sqlx::query_as::<_, (u64,)>("SELECT user_id FROM users_roles WHERE role = ?")
+        sqlx::query_as::<_, (UserIdDb,)>("SELECT user_id FROM users_roles WHERE role = $1")
             .bind(role.to_db())
             .fetch(&self.pool)
-            .map(|id| Ok(UserId(id?.0)))
+            .map(|id| Ok(UserId::from(id?.0)))
             .try_collect()
             .await
     }
     pub async fn get_latest_drops(&self, offset: u32, limit: u32) -> IdResult<Vec<DropInfo>> {
-        sqlx::query_as("SELECT id, link, description FROM drops ORDER BY id DESC LIMIT ? OFFSET ?")
-            .bind(limit)
-            .bind(offset)
+        sqlx::query_as("SELECT id, link, description FROM drops ORDER BY id DESC LIMIT $1 OFFSET $2")
+            .bind(limit as i32)
+            .bind(offset as i32)
             .fetch_all(&self.pool)
             .await
             .map_err(IdError::from)
     }
     pub async fn add_drop(&self, link: &str, description: Option<&str>) -> IdResult<DropId> {
-        sqlx::query_as("INSERT INTO drops (link, description) VALUES (?, ?) RETURNING id")
+        sqlx::query_as("INSERT INTO drops (link, description) VALUES ($1, $2) RETURNING id")
             .bind(link)
             .bind(description)
             .fetch_one(&self.pool)
@@ -502,7 +512,7 @@ impl OknoId {
             .map_err(IdError::from)
     }
     pub async fn get_drop(&self, id: DropId) -> IdResult<DropInfo> {
-        sqlx::query_as("SELECT id, link, description FROM drops WHERE id = ?")
+        sqlx::query_as("SELECT id, link, description FROM drops WHERE id = $1")
             .bind(id)
             .fetch_one(&self.pool)
             .await
@@ -511,8 +521,8 @@ impl OknoId {
 
     /// returns true if drop hadn't been completed by user
     pub async fn mark_drop_completed(&self, id: DropId, user: UserId) -> IdResult<bool> {
-        sqlx::query("INSERT OR IGNORE INTO drops_accepted (user_id, drop_id) VALUES (?, ?)")
-            .bind(user.0 as i64)
+        sqlx::query("INSERT INTO drops_accepted (user_id, drop_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
+            .bind(UserIdDb::from(user))
             .bind(id)
             .execute(&self.pool)
             .await
@@ -521,9 +531,9 @@ impl OknoId {
     }
     pub async fn check_drop_completed(&self, id: DropId, user: UserId) -> IdResult<bool> {
         sqlx::query_as(
-            "SELECT EXISTS(SELECT 1 FROM drops_accepted WHERE user_id = ? AND drop_id = ?)",
+            "SELECT EXISTS(SELECT 1 FROM drops_accepted WHERE user_id = $1 AND drop_id = $2)",
         )
-        .bind(user.0 as i64)
+        .bind(UserIdDb::from(user))
         .bind(id)
         .fetch_one(&self.pool)
         .await
@@ -532,7 +542,7 @@ impl OknoId {
     }
 
     pub async fn check_drop_exists(&self, id: DropId) -> IdResult<bool> {
-        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM drops WHERE id = ?)")
+        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM drops WHERE id = $1)")
             .bind(id)
             .fetch_one(&self.pool)
             .await
@@ -544,7 +554,7 @@ impl OknoId {
         sqlx::query_as("SELECT COUNT(*) FROM users")
             .fetch_one(&self.pool)
             .await
-            .map(|(count,)| count)
+            .map(|(count,): (i64,)| count as u32)
             .map_err(IdError::from)
     }
 
@@ -553,8 +563,8 @@ impl OknoId {
     }
 
     pub async fn is_user_banned(&self, id: UserId) -> IdResult<bool> {
-        let (is_banned,) = sqlx::query_as("SELECT banned FROM users WHERE id = ?")
-            .bind(id.0 as i64)
+        let (is_banned,) = sqlx::query_as("SELECT banned FROM users WHERE id = $1")
+            .bind(UserIdDb::from(id))
             .fetch_one(&self.pool)
             .await
             .map_err(|e| IdError::map_user_not_found(e, id))?;
@@ -568,9 +578,9 @@ impl OknoId {
             return Ok(false);
         };
 
-        sqlx::query("UPDATE users SET banned = ? WHERE id = ?")
+        sqlx::query("UPDATE users SET banned = $1 WHERE id = $2")
             .bind(banned)
-            .bind(id.0 as i64)
+            .bind(UserIdDb::from(id))
             .execute(&self.pool)
             .await?;
 
@@ -594,15 +604,18 @@ impl OknoId {
         sqlx::query_as("SELECT COUNT(*) FROM drops")
             .fetch_one(&self.pool)
             .await
-            .map(|(count,)| count)
+            .map(|(count,): (i64,)| count as u32)
             .map_err(IdError::from)
     }
 
     /// return true if user wasn't subscribed to this game
     pub async fn add_index_sub(&self, user: UserId, game_id: i32) -> IdResult<bool> {
-        sqlx::query("INSERT OR IGNORE INTO itch_index_subs (user_id, game_id) VALUES (?, ?)")
-            .bind(user.0 as i64)
+        sqlx::query("
+WITH _ AS (INSERT INTO index_games (id) VALUES ($1) ON CONFLICT DO NOTHING)
+INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
+")
             .bind(game_id)
+            .bind(UserIdDb::from(user))
             .execute(&self.pool)
             .await
             .map(|res| res.rows_affected() == 1)
@@ -610,7 +623,7 @@ impl OknoId {
     }
 
     pub async fn remove_index_subs(&self, game_id: i32) -> IdResult<()> {
-        sqlx::query("DELETE FROM itch_index_subs WHERE game_id = ?")
+        sqlx::query("DELETE FROM index_games WHERE id = $1")
             .bind(game_id)
             .execute(&self.pool)
             .await?;
@@ -619,7 +632,7 @@ impl OknoId {
     }
 
     pub async fn get_all_index_subs(&self) -> IdResult<Vec<(UserId, i32)>> {
-        sqlx::query_as("SELECT user_id, game_id FROM itch_index_subs")
+        sqlx::query_as("SELECT user_id, game_id FROM index_games_users")
             .fetch(&self.pool)
             .map(|res| {
                 let res: (i64, i32) = res?;

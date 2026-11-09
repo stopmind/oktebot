@@ -15,7 +15,6 @@ use crate::{
 };
 use log::{error, info};
 use std::sync::Arc;
-use reqwest::Client;
 use teloxide::{
     RequestError,
     prelude::*,

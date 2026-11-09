@@ -2,7 +2,7 @@ use serde::Deserialize;
 use std::{
     collections::BTreeSet,
     fs,
-    path::{Path, PathBuf},
+    path::Path,
 };
 use teloxide::types::{ChatId, UserId};
 use thiserror::Error;
@@ -27,18 +27,13 @@ pub struct Banners {
 
 #[derive(Deserialize)]
 pub struct Config {
+    pub db_url: String,
     pub token: String,
     pub support_chat: ChatId,
     pub itch_token: String,
     pub banners: Banners,
     #[serde(default)]
     pub super_admins: BTreeSet<UserId>,
-    #[serde(default = "default_storage_path")]
-    pub storage: PathBuf,
-}
-
-fn default_storage_path() -> PathBuf {
-    "/var/oktebot".into()
 }
 
 impl Config {

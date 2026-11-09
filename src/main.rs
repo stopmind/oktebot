@@ -5,9 +5,8 @@ pub mod login;
 mod oknoid;
 
 use crate::{api::serve_api, bot::start_bot, config::Config, login::Login, oknoid::OknoId};
-use anyhow::anyhow;
 use log::{LevelFilter, error};
-use std::{env, fs, sync::Arc};
+use std::{env, sync::Arc};
 
 async fn start() -> anyhow::Result<()> {
     let config_path = env::var("OKTEBOT_CONFIG");
@@ -17,11 +16,6 @@ async fn start() -> anyhow::Result<()> {
         .unwrap_or("/etc/oktebot.toml");
 
     let config = Arc::new(Config::read(config_path)?);
-
-    if !config.storage.exists() {
-        fs::create_dir_all(&config.storage)
-            .map_err(|e| anyhow!("failed to create storage directory: {}", e))?;
-    }
 
     let db = Arc::new(OknoId::open(config.clone()).await?);
     let login = Arc::new(Login::default());

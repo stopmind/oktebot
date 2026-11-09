@@ -223,7 +223,7 @@ pub async fn on_del_admin(
 pub async fn on_change_rep(
     ctx: &BotContext,
     info: &CommandInfo,
-    (mention, rep): (Mention, i64),
+    (mention, rep): (Mention, i32),
 ) -> anyhow::Result<()> {
     let target_id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
     let new_rep = ctx.db.add_reputation(target_id, rep).await?;

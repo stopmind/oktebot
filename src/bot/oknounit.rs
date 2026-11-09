@@ -164,7 +164,7 @@ pub async fn on_unit_join_callback(
 pub async fn on_unit_accept_report_callback(
     ctx: &BotContext,
     info: &CallbackInfo,
-    (unit_id, drop_id, rep_count): (u64, DropId, i64),
+    (unit_id, drop_id, rep_count): (u64, DropId, i32),
 ) -> anyhow::Result<()> {
     let chat = info.message.chat();
     let message_id = info.message.id();
