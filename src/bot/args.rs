@@ -65,20 +65,18 @@ impl ParsingState for CommandParsingState<'_> {
 
 pub struct CallbackParsingState<'s> {
     args: &'s str,
-    old_deli: bool,
 }
 
 impl<'s> CallbackParsingState<'s> {
-    pub fn new(args: &'s str, old_deli: bool) -> Self {
-        CallbackParsingState { args, old_deli }
+    pub fn new(args: &'s str) -> Self {
+        CallbackParsingState { args }
     }
 }
 
 impl ParsingState for CallbackParsingState<'_> {
     fn parse<T: FromStr>(&mut self) -> Option<T> {
         let current;
-        let deli = if self.old_deli { '-' } else { ':' };
-        (current, self.args) = self.args.split_once(deli).unwrap_or((self.args, ""));
+        (current, self.args) = self.args.split_once(':').unwrap_or((self.args, ""));
 
         current.parse().ok()
     }

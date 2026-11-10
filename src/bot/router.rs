@@ -4,11 +4,6 @@ use crate::{
         BotContext,
         args::{CallbackParsingState, CommandParsingState, HandlerArgs},
         invalid_usage_message, profile,
-        scheme::{
-            DROPS_HISTORY_CALLBACK_PREFIX, PROFILE_CALLBACK_PREFIX,
-            SUPPORT_SELECTED_CALLBACK_PREFIX, TOP_CALLBACK_PREFIX,
-            UNIT_ACCEPT_FEEDBACK_CALLBACK_PREFIX, UNIT_REPORT_CALLBACK_PREFIX,
-        },
     },
     oknoid::OknoId,
 };
@@ -147,7 +142,6 @@ struct CallbackHandler {
                 &'fut BotContext,
                 &'fut CallbackInfo,
                 &'fut str,
-                bool,
             ) -> Option<BoxFuture<'fut, anyhow::Result<()>>>
             + Send
             + Sync,
@@ -171,8 +165,8 @@ impl CallbackHandler {
     {
         Self {
             opts,
-            func: Box::new(move |ctx, info, args, old_deli| {
-                let mut state = CallbackParsingState::new(args, old_deli);
+            func: Box::new(move |ctx, info, args| {
+                let mut state = CallbackParsingState::new(args);
                 HandlerArgs::parse_from_state(&mut state).map(|args| f(ctx, info, args))
             }),
         }
@@ -351,20 +345,12 @@ impl Router {
             from,
         };
 
-        let (callback_name, mut args) = match info.data.find(':') {
+        let (callback_name, args) = match info.data.find(':') {
             None => (info.data.as_str(), ""),
             Some(pos) => (&info.data[..pos], &info.data[pos + 1..]),
         };
 
-        let mut old_deli = false;
-
-        let handler = self.callbacks_actions.get(callback_name).or_else(|| {
-            let (name, new_args) = try_parse_old(info.data.as_str());
-            args = new_args;
-            old_deli = true;
-            info!("callback {} parsed as {name}:{args}", info.data);
-            self.callbacks_actions.get(name)
-        });
+        let handler = self.callbacks_actions.get(callback_name);
         let Some(handler) = handler else {
             bail!("unknown callback: {}", callback_name);
         };
@@ -384,7 +370,7 @@ impl Router {
                 warn!("Failed to delete old message: {}", err);
             }
 
-            if let Some(future) = (handler.func)(ctx, &info, args, old_deli) {
+            if let Some(future) = (handler.func)(ctx, &info, args) {
                 future.await?;
             }
         }
@@ -454,25 +440,6 @@ impl UpdateRequester {
 
         Ok(updates)
     }
-}
-
-fn try_parse_old(old: &str) -> (&str, &str) {
-    const PREFIXES: &[&str] = &[
-        PROFILE_CALLBACK_PREFIX,
-        SUPPORT_SELECTED_CALLBACK_PREFIX,
-        UNIT_REPORT_CALLBACK_PREFIX,
-        UNIT_ACCEPT_FEEDBACK_CALLBACK_PREFIX,
-        DROPS_HISTORY_CALLBACK_PREFIX,
-        TOP_CALLBACK_PREFIX,
-    ];
-
-    for prefix in PREFIXES {
-        if let Some(args) = old.strip_prefix(prefix) {
-            return (prefix, args);
-        }
-    }
-
-    ("unknown", "---")
 }
 
 #[macro_export]
