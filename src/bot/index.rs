@@ -10,7 +10,10 @@ use crate::{
 };
 use anyhow::{Result, anyhow};
 use log::{error, info, warn};
-use reqwest::{Client, IntoUrl, StatusCode};
+use reqwest::{
+    Client, IntoUrl, StatusCode,
+    header::{AUTHORIZATION, HeaderMap},
+};
 use scraper::{Html, Selector};
 use serde::{Deserialize, de::DeserializeOwned};
 use std::{
@@ -18,7 +21,6 @@ use std::{
     sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
-use reqwest::header::{HeaderMap, AUTHORIZATION};
 use teloxide::{
     Bot,
     payloads::{SendMessageSetters, SendPhotoSetters},
@@ -40,15 +42,17 @@ impl ItchApi {
         let mut headers = HeaderMap::new();
         headers.append(AUTHORIZATION, header);
 
-        let client = Client::builder()
-            .default_headers(headers)
-            .build()?;
+        let client = Client::builder().default_headers(headers).build()?;
 
         Ok(Self(client))
     }
 
     async fn get_data<D: DeserializeOwned>(&self, url: impl IntoUrl) -> Result<D> {
-        let data = self.0.get(url).send().await?
+        let data = self
+            .0
+            .get(url)
+            .send()
+            .await?
             .error_for_status()?
             .json()
             .await?;
@@ -57,10 +61,7 @@ impl ItchApi {
     }
 
     async fn check_game_index(&self, id: i32, title: &str) -> Result<bool> {
-        let url = Url::parse_with_params(
-            "https://itch.io/search",
-            &[("q", title)],
-        )?;
+        let url = Url::parse_with_params("https://itch.io/search", &[("q", title)])?;
         let response = self.0.get(url).send().await?;
         let document = Html::parse_document(&response.text().await?);
         let id_str = id.to_string();
@@ -90,8 +91,9 @@ impl ItchApi {
             game: GameDataById,
         }
 
-        let data: GameDataResponse =
-            self.get_data(format!("https://api.itch.io/games/{game_id}")).await?;
+        let data: GameDataResponse = self
+            .get_data(format!("https://api.itch.io/games/{game_id}"))
+            .await?;
         Ok(data.game)
     }
 }
@@ -166,7 +168,10 @@ async fn index(
             }
         };
 
-        let is_indexed = ctx.itch.check_game_index(data.id, data.title.as_str()).await?;
+        let is_indexed = ctx
+            .itch
+            .check_game_index(data.id, data.title.as_str())
+            .await?;
         let msg = if is_indexed {
             "Игра уже проиндексирована!"
         } else {
@@ -293,7 +298,7 @@ pub async fn on_index_help_callback(ctx: &BotContext, info: &CallbackInfo, (): (
 
 async fn check_games(bot: &Bot, db: &OknoId, itch: &ItchApi) -> Result<()> {
     let full_game_check = async |game_id: i32| -> Result<(GameDataById, bool)> {
-        let data =  itch.get_game_data_by_id(game_id).await?;
+        let data = itch.get_game_data_by_id(game_id).await?;
         itch.check_game_index(game_id, data.title.as_str())
             .await
             .map(|is_indexed| (data, is_indexed))

@@ -5,7 +5,7 @@ use crate::{
 use futures::{TryStreamExt, stream::StreamExt};
 use log::info;
 use serde::Serialize;
-use sqlx::{migrate::Migrator, Error, FromRow, PgPool, Type};
+use sqlx::{Error, FromRow, PgPool, Type, migrate::Migrator};
 use std::{
     borrow::Cow,
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -417,15 +417,15 @@ impl OknoId {
 
     /// returns true if user didn't have role
     pub async fn give_role(&self, id: UserId, role: Role) -> IdResult<bool> {
-        Ok(
-            sqlx::query("INSERT INTO users_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-                .bind(UserIdDb::from(id))
-                .bind(role.to_db())
-                .execute(&self.pool)
-                .await?
-                .rows_affected()
-                == 1,
+        Ok(sqlx::query(
+            "INSERT INTO users_roles (user_id, role) VALUES ($1, $2) ON CONFLICT DO NOTHING",
         )
+        .bind(UserIdDb::from(id))
+        .bind(role.to_db())
+        .execute(&self.pool)
+        .await?
+        .rows_affected()
+            == 1)
     }
     /// returns true if user did have role
     pub async fn take_role(&self, id: UserId, role: Role) -> IdResult<bool> {
@@ -460,17 +460,19 @@ impl OknoId {
         offset: u32,
         limit: u32,
     ) -> IdResult<Vec<(UserId, i32, Names<'static>)>> {
-        sqlx::query_as("SELECT id, reputation FROM users ORDER BY reputation DESC LIMIT $1 OFFSET $2")
-            .bind(limit as i32)
-            .bind(offset as i32)
-            .fetch(&self.pool)
-            .map(|res| {
-                let (id, rep) = res?;
-                let id = UserIdDb::into(id);
-                Ok((id, rep, self.get_user_names(id).ok_or(UserNotFound(id))?))
-            })
-            .try_collect()
-            .await
+        sqlx::query_as(
+            "SELECT id, reputation FROM users ORDER BY reputation DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit as i32)
+        .bind(offset as i32)
+        .fetch(&self.pool)
+        .map(|res| {
+            let (id, rep) = res?;
+            let id = UserIdDb::into(id);
+            Ok((id, rep, self.get_user_names(id).ok_or(UserNotFound(id))?))
+        })
+        .try_collect()
+        .await
     }
 
     pub async fn get_users_by_role(&self, role: Role) -> IdResult<Vec<UserId>> {
@@ -482,12 +484,14 @@ impl OknoId {
             .await
     }
     pub async fn get_latest_drops(&self, offset: u32, limit: u32) -> IdResult<Vec<DropInfo>> {
-        sqlx::query_as("SELECT id, link, description FROM drops ORDER BY id DESC LIMIT $1 OFFSET $2")
-            .bind(limit as i32)
-            .bind(offset as i32)
-            .fetch_all(&self.pool)
-            .await
-            .map_err(IdError::from)
+        sqlx::query_as(
+            "SELECT id, link, description FROM drops ORDER BY id DESC LIMIT $1 OFFSET $2",
+        )
+        .bind(limit as i32)
+        .bind(offset as i32)
+        .fetch_all(&self.pool)
+        .await
+        .map_err(IdError::from)
     }
     pub async fn add_drop(&self, link: &str, description: Option<&str>) -> IdResult<DropId> {
         sqlx::query_as("INSERT INTO drops (link, description) VALUES ($1, $2) RETURNING id")
@@ -508,13 +512,15 @@ impl OknoId {
 
     /// returns true if drop hadn't been completed by user
     pub async fn mark_drop_completed(&self, id: DropId, user: UserId) -> IdResult<bool> {
-        sqlx::query("INSERT INTO drops_accepted (user_id, drop_id) VALUES ($1, $2) ON CONFLICT DO NOTHING")
-            .bind(UserIdDb::from(user))
-            .bind(id)
-            .execute(&self.pool)
-            .await
-            .map(|res| res.rows_affected() == 1)
-            .map_err(IdError::from)
+        sqlx::query(
+            "INSERT INTO drops_accepted (user_id, drop_id) VALUES ($1, $2) ON CONFLICT DO NOTHING",
+        )
+        .bind(UserIdDb::from(user))
+        .bind(id)
+        .execute(&self.pool)
+        .await
+        .map(|res| res.rows_affected() == 1)
+        .map_err(IdError::from)
     }
     pub async fn check_drop_completed(&self, id: DropId, user: UserId) -> IdResult<bool> {
         sqlx::query_as(
@@ -597,16 +603,18 @@ impl OknoId {
 
     /// return true if user wasn't subscribed to this game
     pub async fn add_index_sub(&self, user: UserId, game_id: i32) -> IdResult<bool> {
-        sqlx::query("
+        sqlx::query(
+            "
 WITH _ AS (INSERT INTO index_games (id) VALUES ($1) ON CONFLICT DO NOTHING)
 INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING
-")
-            .bind(game_id)
-            .bind(UserIdDb::from(user))
-            .execute(&self.pool)
-            .await
-            .map(|res| res.rows_affected() == 1)
-            .map_err(IdError::from)
+",
+        )
+        .bind(game_id)
+        .bind(UserIdDb::from(user))
+        .execute(&self.pool)
+        .await
+        .map(|res| res.rows_affected() == 1)
+        .map_err(IdError::from)
     }
 
     pub async fn remove_index_subs(&self, game_id: i32) -> IdResult<()> {

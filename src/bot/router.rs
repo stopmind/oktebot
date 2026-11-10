@@ -9,7 +9,7 @@ use crate::{
 };
 use anyhow::bail;
 use futures::{FutureExt, future::BoxFuture};
-use log::{error, info, warn};
+use log::{error, warn};
 use std::{cmp::PartialEq, collections::HashMap, sync::Arc, time::Duration};
 use teloxide::{
     Bot,

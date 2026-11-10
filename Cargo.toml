@@ -37,7 +37,7 @@ default-features = false
 
 [dependencies.tokio]
 version = "1.53.1"
-features = ["rt", "macros"]
+features = ["macros", "rt-multi-thread"]
 
 [dependencies.teloxide]
 package = "teloxide-core"

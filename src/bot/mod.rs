@@ -1,6 +1,6 @@
 use crate::{
     bot::{
-        index::Limiter,
+        index::{ItchApi, Limiter},
         router::{CallbackInfo, CommandInfo},
         scheme::{
             HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, SUPPORT_CALLBACK, TOP_CALLBACK,
@@ -22,7 +22,6 @@ use teloxide::{
         BotCommand, Chat, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me, ParseMode,
     },
 };
-use crate::bot::index::ItchApi;
 
 mod args;
 mod auth;
@@ -63,7 +62,7 @@ pub async fn start_bot(
             }
         }
     });
-    
+
     let itch = ItchApi::new(&config.itch_token)?;
     tokio::spawn({
         let bot = bot.clone();

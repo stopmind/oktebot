@@ -1,9 +1,5 @@
 use serde::Deserialize;
-use std::{
-    collections::BTreeSet,
-    fs,
-    path::Path,
-};
+use std::{collections::BTreeSet, fs, path::Path};
 use teloxide::types::{ChatId, UserId};
 use thiserror::Error;
 use url::Url;
