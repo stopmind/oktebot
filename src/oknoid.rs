@@ -249,19 +249,6 @@ impl OknoId {
 
         MIGRATOR.run(&pool).await?;
 
-        let mut username_to_id = HashMap::new();
-        let mut id_to_username = HashMap::new();
-
-        let users = sqlx::query_as::<'_, _, (UserIdDb, String)>("SELECT id, username FROM users")
-            .fetch_all(&pool)
-            .await?;
-
-        for (id, username) in users {
-            let id: UserId = id.into();
-            username_to_id.insert(username.clone(), id);
-            id_to_username.insert(id, username);
-        }
-
         let users_names = Self::load_users_names(&pool).await?;
 
         info!("Id database loaded.");
