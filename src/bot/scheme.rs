@@ -1,16 +1,13 @@
 use crate::{
     bot::{
-        auth::{on_auth_command, on_deactivate_command},
-        index::{
-            on_index_callback, on_index_command, on_index_help_callback, on_index_url_message,
-        },
+        auth::*,
+        index::*,
         oknounit::*,
-        on_cancel_callback, on_help_callback, on_help_command, on_main_menu_callback,
-        on_main_menu_command,
         profile::*,
         router::{HandlerOptions, PrivilegeLevel, Router},
         session::SessionState,
         support::*,
+        *,
     },
     states, w,
 };
@@ -33,6 +30,8 @@ pub const TOP_CALLBACK_PREFIX: &str = "top";
 pub const TOP_CALLBACK: &str = "top:0";
 pub const INDEX_CALLBACK: &str = "index";
 pub const INDEX_HELP_CALLBACK: &str = "index-help";
+pub const REG_CALLBACK: &str = "register";
+pub const UNIT_REG_CALLBACK: &str = "unit-register";
 
 #[rustfmt::skip]
 pub fn scheme() -> Router {
@@ -45,6 +44,8 @@ pub fn scheme() -> Router {
             SessionState::WaitSupportMessage { category } => on_support_message([user], category),
             SessionState::WaitIndexUrl => on_index_url_message([user])
         })
+        .command("start", w!(on_main_menu_command), HandlerOptions::empty()
+            .only_private(true))
         .command("menu", w!(on_main_menu_command), HandlerOptions::empty()
             .only_private(true))
         .command("support", w!(on_support_command), HandlerOptions::empty()
@@ -74,6 +75,10 @@ pub fn scheme() -> Router {
         .command("auth", w!(on_auth_command), HandlerOptions::empty()
             .only_private(true))
         .command("deact", w!(on_deactivate_command), HandlerOptions::empty())
+        .command("reg", w!(on_reg_command), HandlerOptions::empty()
+            .only_private(true))
+        .command("forget", w!(on_forget_command), HandlerOptions::empty()
+            .only_private(true))
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())
         .callback(HELP_CALLBACK, w!(on_help_callback), HandlerOptions::empty())
@@ -107,6 +112,12 @@ pub fn scheme() -> Router {
         .callback(INDEX_CALLBACK, w!(on_index_callback), HandlerOptions::empty()
             .remove_old_message(true))
         .callback(INDEX_HELP_CALLBACK, w!(on_index_help_callback), HandlerOptions::empty()
+            .remove_old_message(true))
+        .callback(REG_CALLBACK, w!(on_reg_callback), HandlerOptions::empty()
+            .only_private(true)
+            .remove_old_message(true))
+        .callback(UNIT_REG_CALLBACK, w!(on_unit_reg_callback), HandlerOptions::empty()
+            .only_private(true)
             .remove_old_message(true));
 
     router

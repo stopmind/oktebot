@@ -3,8 +3,8 @@ use crate::{
         index::{ItchApi, Limiter},
         router::{CallbackInfo, CommandInfo},
         scheme::{
-            HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, SUPPORT_CALLBACK, TOP_CALLBACK,
-            UNIT_INFO_CALLBACK, scheme,
+            HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
+            TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
         },
         session::{SessionState, Sessions},
         utils::menu_button,
@@ -147,6 +147,8 @@ pub async fn send_help_message(
         /index <code>&lt;ссылка на игру с itch.io&gt;</code> - подписатся на индесирование игры с itch.io.\n\
         /auth - получить токен для входа.\n\
         /deact - деактивировать токен.\n\
+        /reg - регистрация.\n\
+        /forget - удаления профиля.\n\
     "
     .to_owned();
 
@@ -202,17 +204,31 @@ pub async fn set_commands(bot: &Bot) -> anyhow::Result<()> {
         BotCommand::new("unit", "информация о OknoUnit"),
         BotCommand::new("index", "проверить индексацию игры"),
         BotCommand::new("auth", "получить токен входа"),
+        BotCommand::new("reg", "регистрация"),
+        BotCommand::new("forget", "удалить профиль"),
     ])
     .await?;
 
     Ok(())
 }
 
-pub async fn main_menu(bot: &Bot, config: &Config, chat: &Chat) -> anyhow::Result<()> {
+pub async fn main_menu(
+    bot: &Bot,
+    config: &Config,
+    chat: &Chat,
+    db: &OknoId,
+    user_id: UserId,
+) -> anyhow::Result<()> {
     let text = "\
         <b>OknoServant</b> - это ваш <b>помощник</b> в нашем <b>комьюнити</b>. Система <b>репутации</b>, <b>OknoUnit</b> и <b>тех.поддержка</b> - все в одном месте.\n\
         \n\
         <i>С чем я могу вам помочь?</i>";
+
+    let button = if db.users_exist(user_id).await? {
+        InlineKeyboardButton::callback("Мой профиль", ME_CALLBACK)
+    } else {
+        InlineKeyboardButton::callback("Регистрация", REG_CALLBACK)
+    };
 
     bot.send_photo(chat.id, InputFile::url(config.banners.main.clone()))
         .caption(text)
@@ -233,7 +249,7 @@ pub async fn main_menu(bot: &Bot, config: &Config, chat: &Chat) -> anyhow::Resul
                 "Index Check",
                 INDEX_HELP_CALLBACK,
             )],
-            vec![InlineKeyboardButton::callback("Мой профиль", ME_CALLBACK)],
+            vec![button],
         ]))
         .parse_mode(ParseMode::Html)
         .await?;
@@ -246,7 +262,7 @@ pub async fn on_main_menu_command(
     info: &CommandInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    main_menu(&ctx.bot, &ctx.config, &info.chat).await
+    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.db, info.from.id).await
 }
 
 pub async fn on_main_menu_callback(
@@ -254,6 +270,13 @@ pub async fn on_main_menu_callback(
     info: &CallbackInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    main_menu(&ctx.bot, &ctx.config, info.message.chat()).await?;
+    main_menu(
+        &ctx.bot,
+        &ctx.config,
+        info.message.chat(),
+        &ctx.db,
+        info.from.id,
+    )
+    .await?;
     Ok(())
 }

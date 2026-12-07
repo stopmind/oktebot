@@ -223,6 +223,19 @@ impl UsersNames {
     fn get_id_by_username(&self, username: &str) -> Option<UserId> {
         self.username_to_id.get(username).copied()
     }
+
+    fn remove(&mut self, user_id: UserId) -> bool {
+        let Some((firstname, username)) = self.id_to_names.remove(&user_id) else {
+            return false;
+        };
+
+        self.first_name_to_ids.remove(&firstname);
+        if let Some(username) = username {
+            self.username_to_id.remove(&username);
+        }
+
+        true
+    }
 }
 
 #[derive(Serialize, Copy, Clone)]
@@ -639,5 +652,27 @@ INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO 
 
     pub fn get_events_receiver(&self) -> broadcast::Receiver<IdEvent> {
         self.events_sender.subscribe()
+    }
+
+    pub async fn remove_user(&self, user: UserId) -> IdResult<()> {
+        if !self.users_names.lock().unwrap().remove(user) {
+            return Err(IdError::UserNotFound(user));
+        }
+
+        sqlx::query("DELETE FROM users WHERE id = $1")
+            .bind(user.0 as i64)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    pub async fn users_exist(&self, user: UserId) -> IdResult<bool> {
+        sqlx::query_as("SELECT EXISTS(SELECT 1 FROM users WHERE id = $1)")
+            .bind(user.0 as i64)
+            .fetch_one(&self.pool)
+            .await
+            .map(|(v,)| v)
+            .map_err(IdError::from)
     }
 }

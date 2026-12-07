@@ -3,15 +3,17 @@ use crate::{
         BotContext,
         args::Mention,
         router::{CallbackInfo, CommandInfo},
-        scheme::{BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX},
+        scheme::{
+            BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
+        },
         session::{SessionState, Sessions},
         utils::{UtilResult, get_exactly_one_user, menu_button},
     },
     config::Config,
     fmt_callback,
-    oknoid::{OknoId, Role, UserInfo},
+    oknoid::{IdError, OknoId, Role, UserInfo},
 };
-use std::{fmt::Write, iter};
+use std::{collections::BTreeSet, fmt::Write, iter};
 use teloxide::{
     Bot,
     payloads::{SendMessageSetters, SendPhotoSetters},
@@ -22,29 +24,27 @@ use teloxide::{
     },
 };
 
-pub async fn check_registration(db: &OknoId, user: &User) -> UtilResult {
+pub async fn check_username(db: &OknoId, user: &User) -> UtilResult {
     if db.check_user_exists(user.id) {
         db.update_names(user.id, user.username.as_deref(), user.first_name.as_str())
             .await?;
-    } else {
-        db.register_user(
-            user.id,
-            UserInfo {
-                username: user.username.clone(),
-                first_name: user.first_name.clone(),
-                roles: Default::default(),
-                is_banned: false,
-                reputation: 0,
-                bio: None,
-            },
-        )
-        .await?;
     }
 
     Ok(())
 }
 
-async fn bio(bot: &Bot, sessions: &Sessions, user_id: UserId, chat: &Chat) -> anyhow::Result<()> {
+async fn bio(
+    bot: &Bot,
+    sessions: &Sessions,
+    user_id: UserId,
+    chat: &Chat,
+    db: &OknoId,
+) -> anyhow::Result<()> {
+    if !db.users_exist(user_id).await? {
+        bot.send_message(chat.id, "У вас нет профиля.").await?;
+        return Ok(());
+    }
+
     sessions.set(user_id, SessionState::WaitBioMessage);
 
     bot.send_message(
@@ -60,12 +60,19 @@ async fn bio(bot: &Bot, sessions: &Sessions, user_id: UserId, chat: &Chat) -> an
 }
 
 pub async fn on_bio_command(ctx: &BotContext, info: &CommandInfo, _args: ()) -> anyhow::Result<()> {
-    bio(&ctx.bot, &ctx.sessions, info.from.id, &info.chat).await?;
+    bio(&ctx.bot, &ctx.sessions, info.from.id, &info.chat, &ctx.db).await?;
     Ok(())
 }
 
 pub async fn on_bio_callback(ctx: &BotContext, info: &CallbackInfo, _: ()) -> anyhow::Result<()> {
-    bio(&ctx.bot, &ctx.sessions, info.from.id, info.message.chat()).await?;
+    bio(
+        &ctx.bot,
+        &ctx.sessions,
+        info.from.id,
+        info.message.chat(),
+        &ctx.db,
+    )
+    .await?;
     Ok(())
 }
 
@@ -114,7 +121,19 @@ async fn send_profile(
     is_me: bool,
     menu_button: bool,
 ) -> anyhow::Result<()> {
-    let info = db.get_user_info(user_id).await?;
+    let info = match db.get_user_info(user_id).await {
+        Ok(info) => info,
+        Err(IdError::UserNotFound(_)) if is_me => {
+            bot.send_message(chat_id, "Вы не зарегистрированы!")
+                .reply_markup(InlineKeyboardMarkup::new([
+                    menu_button.then(|| InlineKeyboardButton::callback("В меню", MENU_CALLBACK))
+                ]))
+                .await?;
+
+            return Ok(());
+        }
+        Err(err) => return Err(err.into()),
+    };
 
     let mut text = if let Some(username) = info.username.as_deref() {
         format!("> Username: {username}\n")
@@ -353,4 +372,102 @@ pub async fn on_unban_command(
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
     change_banned_state_command(ctx, info, mention, false).await
+}
+
+#[derive(Eq, PartialEq)]
+pub enum RegistrationPath {
+    Command,
+    Menu,
+    OknoUnit,
+}
+
+async fn on_reg(
+    ctx: &BotContext,
+    from: &User,
+    chat: &Chat,
+    path: RegistrationPath,
+) -> anyhow::Result<()> {
+    match ctx
+        .db
+        .register_user(
+            from.id,
+            UserInfo {
+                username: from.username.clone(),
+                first_name: from.first_name.clone(),
+                roles: BTreeSet::new(),
+                is_banned: false,
+                reputation: 0,
+                bio: None,
+            },
+        )
+        .await
+    {
+        Err(IdError::UserExists(_)) => {
+            ctx.bot
+                .send_message(chat.id, "Вы уже были зарегистрированы.")
+                .await?;
+        }
+        Err(err) => return Err(err.into()),
+        Ok(_) => {
+            use RegistrationPath::*;
+            let msg = if path == OknoUnit {
+                "Вы были зарегистрированы, теперь вы можете стать OknoUnit! Также рекомендуем добавить описание профиля."
+            } else {
+                "Вы были зарегистрированы! Рекомендуем добавить описание профиля."
+            };
+
+            let mut keyboard = InlineKeyboardMarkup::new([(path == OknoUnit)
+                .then(|| InlineKeyboardButton::callback("Стать OknoUnit", UNIT_JOIN_CALLBACK))]);
+
+            keyboard = keyboard.append_row(
+                [
+                    Some(InlineKeyboardButton::callback("Добавить bio", BIO_CALLBACK)),
+                    (path != Command).then(menu_button),
+                ]
+                .into_iter()
+                .flatten(),
+            );
+
+            ctx.bot
+                .send_message(chat.id, msg)
+                .reply_markup(keyboard)
+                .await?;
+        }
+    }
+
+    Ok(())
+}
+
+pub async fn on_reg_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+    on_reg(ctx, &info.from, &info.chat, RegistrationPath::Command).await
+}
+
+pub async fn on_reg_callback(ctx: &BotContext, info: &CallbackInfo, _: ()) -> anyhow::Result<()> {
+    on_reg(ctx, &info.from, info.message.chat(), RegistrationPath::Menu).await
+}
+
+pub async fn on_unit_reg_callback(
+    ctx: &BotContext,
+    info: &CallbackInfo,
+    _: (),
+) -> anyhow::Result<()> {
+    on_reg(
+        ctx,
+        &info.from,
+        info.message.chat(),
+        RegistrationPath::OknoUnit,
+    )
+    .await
+}
+
+pub async fn on_forget_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+    match ctx.db.remove_user(info.from.id).await {
+        Err(IdError::UserNotFound(_)) =>
+            ctx.bot.send_message(info.chat.id, "Вы и не были зарегистрированы. К чему же такая паника?").await?,
+        Err(err) => return Err(err.into()),
+        Ok(_) =>
+            ctx.bot.send_message(info.chat.id, "Ваш профиль был удален. Более у вас нет НИЧЕГО: НИ РОЛЕЙ, НИ РЕПУТАЦИИ, НИ ФИДБЕКА! ВЫ НИКТО!").await?
+    };
+
+    Ok(())
 }

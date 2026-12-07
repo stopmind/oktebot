@@ -5,7 +5,7 @@ use crate::{
         args::{CallbackParsingState, CommandParsingState, HandlerArgs},
         invalid_usage_message, profile,
     },
-    oknoid::OknoId,
+    oknoid::{IdError, OknoId},
 };
 use anyhow::bail;
 use futures::{FutureExt, future::BoxFuture};
@@ -76,9 +76,16 @@ impl HandlerOptions {
             return Ok(false);
         }
 
-        if self.check_blacklist && db.is_user_banned(user_id).await? {
-            bot.send_message(chat.id, "Вы забанены.").await?;
-            return Ok(false);
+        if self.check_blacklist {
+            match db.is_user_banned(user_id).await {
+                Ok(true) => {
+                    bot.send_message(chat.id, "Вы забанены.").await?;
+                    return Ok(false);
+                }
+                Ok(false) => {}
+                Err(IdError::UserNotFound(_)) => {}
+                Err(err) => return Err(err.into()),
+            }
         }
 
         if self.required_privilege == PrivilegeLevel::SuperAdmin && !db.is_super_admin(user_id)
@@ -272,7 +279,7 @@ impl Router {
             return Ok(());
         };
 
-        if let Err(err) = profile::check_registration(&ctx.db, &from).await {
+        if let Err(err) = profile::check_username(&ctx.db, &from).await {
             error!("failed check registration: {}", err);
         }
 
