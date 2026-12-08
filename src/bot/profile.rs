@@ -471,3 +471,41 @@ pub async fn on_forget_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> a
 
     Ok(())
 }
+
+pub async fn on_add_moderator_command(
+    ctx: &BotContext,
+    info: &CommandInfo,
+    (mention,): (Mention,),
+) -> anyhow::Result<()> {
+    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+
+    let changed = ctx.db.give_role(id, Role::SubmitModerator).await?;
+    let msg = if changed {
+        "Пользователь назначен модератором сабмитов."
+    } else {
+        "Пользователь уже является модератором сабмитов."
+    };
+
+    ctx.bot.send_message(info.chat.id, msg).await?;
+
+    Ok(())
+}
+
+pub async fn on_del_moderator_command(
+    ctx: &BotContext,
+    info: &CommandInfo,
+    (mention,): (Mention,),
+) -> anyhow::Result<()> {
+    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+
+    let changed = ctx.db.take_role(id, Role::SubmitModerator).await?;
+    let msg = if changed {
+        "Пользователь более не является модератором сабмитов."
+    } else {
+        "Пользователь не модератор."
+    };
+
+    ctx.bot.send_message(info.chat.id, msg).await?;
+
+    Ok(())
+}

@@ -47,6 +47,7 @@ pub enum Role {
     Admin = 1,
     SuperAdmin = 2,
     OknoUnit = 3,
+    SubmitModerator = 4,
 }
 
 impl Display for Role {
@@ -55,6 +56,7 @@ impl Display for Role {
             Role::Admin => "Admin",
             Role::SuperAdmin => "SuperAdmin",
             Role::OknoUnit => "OknoUnit",
+            Role::SubmitModerator => "SubmitModerator",
         })
     }
 }
@@ -71,7 +73,7 @@ impl Role {
         }
 
         use Role::*;
-        chk!(Admin, OknoUnit)
+        chk!(Admin, OknoUnit, SubmitModerator)
     }
 
     const fn to_db(self) -> i32 {
