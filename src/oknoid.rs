@@ -97,13 +97,11 @@ impl From<UserId> for UserIdDb {
     }
 }
 
-#[derive(Default, Serialize)]
+#[derive(Default)]
 pub struct UserInfo {
     pub username: Option<String>,
     pub first_name: String,
-    #[allow(dead_code)]
     pub roles: BTreeSet<Role>,
-    #[allow(dead_code)]
     pub is_banned: bool,
     pub reputation: i32,
     pub bio: Option<String>,
