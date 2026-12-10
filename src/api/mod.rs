@@ -1,4 +1,4 @@
-use crate::{login::Login, oknoid::OknoId};
+use crate::{config::Config, login::Login, oknoid::OknoId};
 use axum::{
     Router,
     http::StatusCode,
@@ -10,10 +10,12 @@ use std::sync::Arc;
 use tower_http::cors::CorsLayer;
 
 pub mod login;
+mod profile;
 
 pub struct ApiContext {
     pub db: Arc<OknoId>,
     pub login: Arc<Login>,
+    pub config: Arc<Config>,
 }
 
 type ApiCtx = Arc<ApiContext>;
@@ -38,16 +40,24 @@ impl IntoResponse for ApiError {
 
 type ApiResult<T = Response> = Result<T, ApiError>;
 
-pub async fn serve_api(db: Arc<OknoId>, login: Arc<Login>) -> anyhow::Result<()> {
+pub async fn serve_api(
+    db: Arc<OknoId>,
+    login: Arc<Login>,
+    config: Arc<Config>,
+) -> anyhow::Result<()> {
     info!("starting api server...");
 
-    let ctx = Arc::new(ApiContext { db, login });
+    let ctx = Arc::new(ApiContext { db, login, config });
 
     let cors = CorsLayer::permissive();
 
     let app = Router::new()
         .route("/v1/auth/{token}", get(login::auth))
         .route("/v1/auth/{token}/ban/{user}", post(login::ban))
+        .route(
+            "/v1/user/{user}/notifications",
+            post(profile::post_notifications).get(profile::get_notifications),
+        )
         .route("/v1/events", any(login::events_ws))
         .layer(cors)
         .with_state(ctx);

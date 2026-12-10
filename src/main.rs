@@ -25,9 +25,10 @@ async fn start() -> anyhow::Result<()> {
     tokio::spawn({
         let db = db.clone();
         let login = login.clone();
+        let config = config.clone();
 
         async {
-            if let Err(err) = serve_api(db, login).await {
+            if let Err(err) = serve_api(db, login, config).await {
                 error!("api server error: {}", err);
             }
         }

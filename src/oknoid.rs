@@ -246,6 +246,12 @@ pub enum IdEvent {
     Ban { user_id: UserId },
 }
 
+pub struct Notification {
+    pub id: i32,
+    pub title: String,
+    pub body: String,
+}
+
 pub struct OknoId {
     pool: PgPool,
     config: Arc<Config>,
@@ -676,5 +682,48 @@ INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO 
             .await
             .map(|(v,)| v)
             .map_err(IdError::from)
+    }
+
+    pub async fn add_notification(&self, user: UserId, title: &str, body: &str) -> IdResult<()> {
+        sqlx::query("INSERT INTO notifications (user_id, title, body) VALUES ($1, $2, $3)")
+            .bind(user.0 as i64)
+            .bind(title)
+            .bind(body)
+            .execute(&self.pool)
+            .await?;
+
+        Ok(())
+    }
+
+    pub async fn get_all_notifications(&self, user: UserId) -> IdResult<Vec<Notification>> {
+        let data = sqlx::query_as("SELECT id, title, body FROM notifications WHERE user_id = $1")
+            .bind(user.0 as i64)
+            .fetch(&self.pool)
+            .map(|res| res.map(|(id, title, body)| Notification { id, title, body }))
+            .try_collect()
+            .await?;
+
+        Ok(data)
+    }
+
+    pub async fn get_no_seen_notifications(&self, user: UserId) -> IdResult<Vec<Notification>> {
+        let data = sqlx::query_as(
+            "SELECT id, title, body FROM notifications WHERE user_id = $1 AND seen = false",
+        )
+        .bind(user.0 as i64)
+        .fetch(&self.pool)
+        .map(|res| res.map(|(id, title, body)| Notification { id, title, body }))
+        .try_collect()
+        .await?;
+
+        Ok(data)
+    }
+
+    pub async fn mark_all_notifications_seen(&self, user: UserId) -> IdResult<()> {
+        sqlx::query("UPDATE notifications SET seen = true WHERE user_id = $1")
+            .bind(user.0 as i64)
+            .execute(&self.pool)
+            .await?;
+        Ok(())
     }
 }

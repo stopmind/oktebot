@@ -28,6 +28,7 @@ pub struct Config {
     pub support_chat: ChatId,
     pub itch_token: String,
     pub banners: Banners,
+    pub internal_api_token: String,
     #[serde(default)]
     pub super_admins: BTreeSet<UserId>,
 }

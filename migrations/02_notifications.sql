@@ -1,0 +1,8 @@
+CREATE TABLE notifications (
+    id INT PRIMARY KEY GENERATED ALWAYS AS IDENTITY,
+    user_id BIGINT NOT NULL
+        REFERENCES users (id) ON DELETE CASCADE,
+    title TEXT NOT NULL,
+    body TEXT NOT NULL,
+    seen BOOLEAN NOT NULL DEFAULT (false)
+)
