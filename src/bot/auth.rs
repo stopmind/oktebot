@@ -1,8 +1,17 @@
 use crate::bot::{BotContext, router::CommandInfo};
 use log::error;
 use teloxide::{payloads::SendMessageSetters, requests::Requester, types::ParseMode};
+use teloxide::types::{InlineKeyboardButton, InlineKeyboardMarkup};
+use crate::bot::scheme::REG_CALLBACK;
 
 pub async fn on_auth_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+    if !ctx.db.users_exist(info.from.id).await? {
+        ctx.bot.send_message(info.chat.id, "Чтобы получить токен, вам нужно создать профиль!")
+            .reply_markup(InlineKeyboardMarkup::new([[InlineKeyboardButton::callback("Регистрация", REG_CALLBACK)]]))
+            .await?;
+        return Ok(());
+    }
+
     match ctx.login.create_token(info.from.id) {
         Ok(token) => {
             let msg = format!("Ваш токен: <code>{token}</code>, его время действия ограничено!");
