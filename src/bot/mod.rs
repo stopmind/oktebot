@@ -77,19 +77,21 @@ pub async fn start_bot(
 
     let me = bot.get_me().await?;
 
+    let ctx = Arc::new(BotContext {
+        bot,
+        itch,
+        config,
+        db,
+        me,
+        sessions: Sessions::default(),
+        limiter,
+        login,
+    });
+
+    tokio::spawn(profile::notifications_worker(ctx.clone()));
+
     let router = Arc::new(scheme());
-    router
-        .handle_updates(Arc::new(BotContext {
-            bot,
-            itch,
-            config,
-            db,
-            me,
-            sessions: Sessions::default(),
-            limiter,
-            login,
-        }))
-        .await;
+    router.handle_updates(ctx).await;
 
     Ok(())
 }
@@ -170,6 +172,7 @@ pub async fn send_help_message(
             /drop <code>&lt;ссылка&gt;</code> <code>&lt;описание(опционально)&gt;</code> - создать новый дроп.\n\
             /ban <code>&lt;пользователь&gt;</code> - забанить пользователя.\n\
             /unban <code>&lt;пользователь&gt;</code> - разбанить пользователя.\n\
+            /notify <code>&lt;заголовок&gt;</code> - начать рассылку уведомления.
         ",
         );
     }

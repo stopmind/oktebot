@@ -42,7 +42,9 @@ pub fn scheme() -> Router {
             SessionState::WaitUnitReport { drop_id } => on_unit_report_message([user], drop_id),
             SessionState::WaitBioMessage => on_bio_message([user]),
             SessionState::WaitSupportMessage { category } => on_support_message([user], category),
-            SessionState::WaitIndexUrl => on_index_url_message([user])
+            SessionState::WaitIndexUrl => on_index_url_message([user]),
+            SessionState::WaitNotificationBody { title } => on_notify_body([user], title),
+            SessionState::WaitNotificationTargets { title, body } => on_notify_targets([user], title, body)
         })
         .command("start", w!(on_main_menu_command), HandlerOptions::empty()
             .only_private(true))
@@ -84,6 +86,8 @@ pub fn scheme() -> Router {
         .command("add_mod", w!(on_add_moderator_command), HandlerOptions::empty()
             .required_privilege(PrivilegeLevel::SuperAdmin))
         .command("del_mod", w!(on_del_moderator_command), HandlerOptions::empty()
+            .required_privilege(PrivilegeLevel::SuperAdmin))
+        .command("notify", w!(on_notify_command), HandlerOptions::empty()
             .required_privilege(PrivilegeLevel::SuperAdmin))
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())

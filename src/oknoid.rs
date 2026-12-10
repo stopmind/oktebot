@@ -250,11 +250,19 @@ pub struct Notification {
     pub body: String,
 }
 
+#[derive(Clone)]
+pub struct NewNotificationEvent {
+    pub user: UserId,
+    pub title: String,
+    pub body: String,
+}
+
 pub struct OknoId {
     pool: PgPool,
     config: Arc<Config>,
     users_names: Mutex<UsersNames>,
     events_sender: broadcast::Sender<IdEvent>,
+    notification_sender: broadcast::Sender<NewNotificationEvent>,
 }
 
 pub type DropId = i32;
@@ -277,6 +285,7 @@ impl OknoId {
             config,
             users_names: users_names.into(),
             events_sender: broadcast::Sender::new(16),
+            notification_sender: broadcast::Sender::new(16),
         })
     }
 
@@ -690,6 +699,12 @@ INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO 
             .execute(&self.pool)
             .await?;
 
+        let _ = self.notification_sender.send(NewNotificationEvent {
+            user,
+            title: title.to_owned(),
+            body: body.to_owned(),
+        });
+
         Ok(())
     }
 
@@ -723,5 +738,9 @@ INSERT INTO index_games_users (game_id, user_id) VALUES ($1, $2) ON CONFLICT DO 
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    pub fn get_notifications_receiver(&self) -> broadcast::Receiver<NewNotificationEvent> {
+        self.notification_sender.subscribe()
     }
 }

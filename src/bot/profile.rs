@@ -1,7 +1,7 @@
 use crate::{
     bot::{
         BotContext,
-        args::Mention,
+        args::{Mention, get_args},
         router::{CallbackInfo, CommandInfo},
         scheme::{
             BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
@@ -13,7 +13,8 @@ use crate::{
     fmt_callback,
     oknoid::{IdError, OknoId, Role, UserInfo},
 };
-use std::{collections::BTreeSet, fmt::Write, iter};
+use log::error;
+use std::{collections::BTreeSet, fmt::Write, iter, str::FromStr, sync::Arc};
 use teloxide::{
     Bot,
     payloads::{SendMessageSetters, SendPhotoSetters},
@@ -23,6 +24,7 @@ use teloxide::{
         InputFile, Message, ParseMode, User, UserId,
     },
 };
+use tokio::sync::broadcast::error::RecvError;
 
 pub async fn check_username(db: &OknoId, user: &User) -> UtilResult {
     if db.check_user_exists(user.id) {
@@ -508,4 +510,103 @@ pub async fn on_del_moderator_command(
     ctx.bot.send_message(info.chat.id, msg).await?;
 
     Ok(())
+}
+
+pub async fn on_notify_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+    let args = get_args(&info.text).trim_end();
+
+    if args.is_empty() {
+        ctx.bot
+            .send_message(info.chat.id, "Заголовок не может быть пустым")
+            .await?;
+        return Ok(());
+    }
+
+    ctx.sessions.set(
+        info.from.id,
+        SessionState::WaitNotificationBody {
+            title: args.to_string(),
+        },
+    );
+    ctx.bot
+        .send_message(info.chat.id, "Отправьте содержимое уведомления")
+        .await?;
+
+    Ok(())
+}
+
+pub async fn on_notify_body(
+    ctx: &BotContext,
+    message: &Message,
+    (user, title): (&User, String),
+) -> anyhow::Result<()> {
+    let body = message.text().map(String::from).unwrap_or_default();
+    ctx.sessions.set(
+        user.id,
+        SessionState::WaitNotificationTargets { title, body },
+    );
+    ctx.bot
+        .send_message(
+            message.chat.id,
+            "Теперь отправьте список пользователей, разделяйте через пробел.",
+        )
+        .await?;
+    Ok(())
+}
+
+pub async fn on_notify_targets(
+    ctx: &BotContext,
+    message: &Message,
+    (user, title, body): (&User, String, String),
+) -> anyhow::Result<()> {
+    let mentions = message.text().map(String::from).unwrap_or_default();
+    let mentions = mentions.split(" ");
+    let mut users = vec![];
+
+    for mention in mentions {
+        let Ok(mention) = Mention::from_str(mention) else {
+            ctx.bot
+                .send_message(
+                    message.chat.id,
+                    format!("Некоректное упоминание: {mention}"),
+                )
+                .reply_markup(InlineKeyboardMarkup::new([[
+                    InlineKeyboardButton::callback(CANCEL_CALLBACK, "Отмена"),
+                ]]))
+                .await?;
+            return Ok(());
+        };
+
+        let user_id = get_exactly_one_user(&ctx.bot, &ctx.db, message.chat.id, &mention).await?;
+        users.push(user_id);
+    }
+
+    ctx.sessions.set(user.id, SessionState::Empty);
+
+    for user_id in users {
+        ctx.db.add_notification(user_id, &title, &body).await?;
+    }
+
+    ctx.bot
+        .send_message(message.chat.id, "Уведомление было отправлено!")
+        .await?;
+    Ok(())
+}
+
+pub async fn notifications_worker(ctx: Arc<BotContext>) {
+    let mut receiver = ctx.db.get_notifications_receiver();
+    loop {
+        match receiver.recv().await {
+            Ok(notification) => {
+                let text = format!("<b>{}</b>\n\n{}", notification.title, notification.body);
+                let _ = ctx
+                    .bot
+                    .send_message(notification.user, text)
+                    .parse_mode(ParseMode::Html)
+                    .await;
+            }
+            Err(RecvError::Closed) => break,
+            Err(err) => error!("{err}"),
+        }
+    }
 }

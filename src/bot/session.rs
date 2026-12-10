@@ -2,7 +2,7 @@ use crate::{bot::support::SupportCategory, oknoid::DropId};
 use std::{collections::BTreeMap, sync::Mutex};
 use teloxide::prelude::UserId;
 
-#[derive(Default, Clone, Copy, Eq, PartialEq)]
+#[derive(Default, Clone, Eq, PartialEq)]
 pub enum SessionState {
     #[default]
     Empty,
@@ -14,6 +14,13 @@ pub enum SessionState {
         drop_id: DropId,
     },
     WaitIndexUrl,
+    WaitNotificationBody {
+        title: String,
+    },
+    WaitNotificationTargets {
+        title: String,
+        body: String,
+    },
 }
 
 struct SessionEntry {
@@ -31,7 +38,7 @@ impl Sessions {
             .lock()
             .unwrap()
             .get(&id)
-            .map(|entry| entry.state)
+            .map(|entry| entry.state.clone())
             .unwrap_or_default()
     }
 
