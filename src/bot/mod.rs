@@ -10,8 +10,8 @@ use crate::{
         utils::menu_button,
     },
     config::Config,
-    login::Login,
-    oknoid::OknoId,
+    db::Database,
+    model::users::Users,
 };
 use log::{error, info};
 use std::sync::Arc;
@@ -38,18 +38,14 @@ pub struct BotContext {
     pub bot: Bot,
     pub itch: ItchApi,
     pub config: Arc<Config>,
-    pub db: Arc<OknoId>,
+    pub db: Arc<Database>,
     pub me: Me,
     pub sessions: Sessions,
     pub limiter: Arc<Limiter>,
-    pub login: Arc<Login>,
+    pub users: Users,
 }
 
-pub async fn start_bot(
-    config: Arc<Config>,
-    db: Arc<OknoId>,
-    login: Arc<Login>,
-) -> anyhow::Result<()> {
+pub async fn start_bot(config: Arc<Config>, db: Arc<Database>, users: Users) -> anyhow::Result<()> {
     info!("starting bot...");
 
     let bot = Bot::new(config.token.clone());
@@ -85,7 +81,7 @@ pub async fn start_bot(
         me,
         sessions: Sessions::default(),
         limiter,
-        login,
+        users,
     });
 
     tokio::spawn(profile::notifications_worker(ctx.clone()));
@@ -125,11 +121,11 @@ pub async fn on_cancel_callback(
 pub async fn send_help_message(
     bot: &Bot,
     chat_id: ChatId,
-    db: &OknoId,
+    users: &Users,
     user_id: UserId,
 ) -> anyhow::Result<()> {
-    let is_superadmin = db.is_super_admin(user_id);
-    let is_admin = db.check_user_privileges(user_id).await?;
+    let is_superadmin = users.is_super_admin(user_id).await?;
+    let is_admin = is_superadmin || users.has_admin_privileges(user_id).await?;
 
     let mut text = "\
         <b>Общая информация:</b>\n\
@@ -189,12 +185,12 @@ pub async fn on_help_callback(
     _args: (),
 ) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    send_help_message(&ctx.bot, chat_id, &ctx.db, info.from.id).await?;
+    send_help_message(&ctx.bot, chat_id, &ctx.users, info.from.id).await?;
     Ok(())
 }
 
 pub async fn on_help_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
-    send_help_message(&ctx.bot, info.chat.id, &ctx.db, info.from.id).await?;
+    send_help_message(&ctx.bot, info.chat.id, &ctx.users, info.from.id).await?;
     Ok(())
 }
 
@@ -221,7 +217,7 @@ pub async fn main_menu(
     bot: &Bot,
     config: &Config,
     chat: &Chat,
-    db: &OknoId,
+    users: &Users,
     user_id: UserId,
 ) -> anyhow::Result<()> {
     let text = "\
@@ -229,7 +225,7 @@ pub async fn main_menu(
         \n\
         <i>С чем я могу вам помочь?</i>";
 
-    let button = if db.users_exist(user_id).await? {
+    let button = if users.user_exist(user_id).await? {
         InlineKeyboardButton::callback("Мой профиль", ME_CALLBACK)
     } else {
         InlineKeyboardButton::callback("Регистрация", REG_CALLBACK)
@@ -267,7 +263,7 @@ pub async fn on_main_menu_command(
     info: &CommandInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.db, info.from.id).await
+    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.users, info.from.id).await
 }
 
 pub async fn on_main_menu_callback(
@@ -279,7 +275,7 @@ pub async fn on_main_menu_callback(
         &ctx.bot,
         &ctx.config,
         info.message.chat(),
-        &ctx.db,
+        &ctx.users,
         info.from.id,
     )
     .await?;

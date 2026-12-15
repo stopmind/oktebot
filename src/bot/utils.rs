@@ -1,17 +1,18 @@
 use crate::{
+    AResult,
     bot::{
         args::Mention,
         scheme::{CANCEL_CALLBACK, MENU_CALLBACK},
     },
-    oknoid::{IdError, OknoId},
+    model::users::Users,
 };
+use anyhow::bail;
 use std::fmt::Write;
 use teloxide::{
     Bot,
     requests::Requester,
     types::{ChatId, InlineKeyboardButton, UserId},
 };
-use thiserror::Error;
 
 pub fn menu_button() -> InlineKeyboardButton {
     InlineKeyboardButton::callback("В меню", MENU_CALLBACK)
@@ -21,47 +22,33 @@ pub fn cancel_button() -> InlineKeyboardButton {
     InlineKeyboardButton::callback("Отмена", CANCEL_CALLBACK)
 }
 
-#[derive(Error, Debug)]
-pub enum UtilError {
-    #[error("failed to get user info")]
-    FailedGetUser,
-    #[error("telegram error: {0}")]
-    TelegramError(#[from] teloxide::RequestError),
-    #[error("id error: {0}")]
-    IdError(#[from] IdError),
-}
-
-pub type UtilResult<T = ()> = Result<T, UtilError>;
-
-pub fn resolve_mention(db: &OknoId, mention: &Mention) -> Vec<UserId> {
+pub async fn resolve_mention(users: &Users, mention: &Mention) -> AResult<Vec<UserId>> {
     let results = match mention {
-        Mention::Username(username) => db.resolve_username(username).map(|id| vec![id]),
-        Mention::UserId(id) => db.check_user_exists(*id).then(|| vec![*id]),
+        Mention::Username(username) => users.resolve_username(username).await?.map(|id| vec![id]),
+        Mention::UserId(id) => users.user_exist(*id).await?.then(|| vec![*id]),
         Mention::Firstname(first_name) => {
-            let ids = db.get_ids_by_first_name(first_name);
+            let ids = users.resolve_first_name(first_name).await?;
             Some(ids)
         }
     };
 
-    results.unwrap_or_default()
+    Ok(results.unwrap_or_default())
 }
 
-pub async fn user_not_found(bot: &Bot, chat_id: ChatId) -> UtilResult<()> {
+pub async fn user_not_found(bot: &Bot, chat_id: ChatId) -> AResult<()> {
     bot.send_message(chat_id, "Пользователь не найден!").await?;
     Ok(())
 }
 
 pub async fn multiple_users_found(
     bot: &Bot,
-    db: &OknoId,
+    users: &Users,
     chat_id: ChatId,
-    users: impl Iterator<Item = UserId>,
-) -> UtilResult<()> {
+    users_id: impl Iterator<Item = UserId>,
+) -> AResult<()> {
     let mut message = "Найдено несколько пользователей, выберите одного и используйте команду повторно, указав id или username:\n".to_owned();
-    for user_id in users {
-        let Some(names) = db.get_user_names(user_id) else {
-            continue;
-        };
+    for user_id in users_id {
+        let names = users.get_user_names(user_id).await?;
         writeln!(message, "> {names} id: {user_id}").expect("writing to string cannot fail");
     }
 
@@ -71,20 +58,20 @@ pub async fn multiple_users_found(
 
 pub async fn get_exactly_one_user(
     bot: &Bot,
-    db: &OknoId,
+    users: &Users,
     chat_id: ChatId,
     mention: &Mention,
-) -> UtilResult<UserId> {
-    let mut targets = resolve_mention(db, mention);
+) -> AResult<UserId> {
+    let mut targets = resolve_mention(users, mention).await?;
 
     if targets.len() > 1 {
-        multiple_users_found(bot, db, chat_id, targets.into_iter()).await?;
-        return Err(UtilError::FailedGetUser);
+        multiple_users_found(bot, users, chat_id, targets.into_iter()).await?;
+        bail!("multiple users found")
     }
 
     let Some(target) = targets.pop() else {
         user_not_found(bot, chat_id).await?;
-        return Err(UtilError::FailedGetUser);
+        bail!("no users found")
     };
 
     Ok(target)

@@ -1,6 +1,6 @@
 use serde::Deserialize;
-use std::{collections::BTreeSet, fs, path::Path};
-use teloxide::types::{ChatId, UserId};
+use std::{fs, path::Path, sync::Arc};
+use teloxide::types::ChatId;
 use thiserror::Error;
 use url::Url;
 
@@ -28,9 +28,7 @@ pub struct Config {
     pub support_chat: ChatId,
     pub itch_token: String,
     pub banners: Banners,
-    pub internal_api_token: String,
-    #[serde(default)]
-    pub super_admins: BTreeSet<UserId>,
+    pub internal_api_socket_path: Arc<Path>,
 }
 
 impl Config {

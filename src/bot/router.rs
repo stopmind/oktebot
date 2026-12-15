@@ -5,7 +5,7 @@ use crate::{
         args::{CallbackParsingState, CommandParsingState, HandlerArgs},
         invalid_usage_message, profile,
     },
-    oknoid::{IdError, OknoId},
+    model::users::Users,
 };
 use anyhow::bail;
 use futures::{FutureExt, future::BoxFuture};
@@ -63,7 +63,7 @@ impl HandlerOptions {
     pub async fn check(
         &self,
         bot: &Bot,
-        db: &OknoId,
+        users: &Users,
         chat: &Chat,
         user_id: UserId,
     ) -> anyhow::Result<bool> {
@@ -77,21 +77,25 @@ impl HandlerOptions {
         }
 
         if self.check_blacklist {
-            match db.is_user_banned(user_id).await {
+            match users.is_user_banned(user_id).await {
                 Ok(true) => {
                     bot.send_message(chat.id, "Вы забанены.").await?;
                     return Ok(false);
                 }
                 Ok(false) => {}
-                Err(IdError::UserNotFound(_)) => {}
-                Err(err) => return Err(err.into()),
+                Err(err) => {
+                    error!("failed to check is user banned: {}", err);
+                }
             }
         }
 
-        if self.required_privilege == PrivilegeLevel::SuperAdmin && !db.is_super_admin(user_id)
-            || self.required_privilege == PrivilegeLevel::Admin
-                && !db.check_user_privileges(user_id).await?
-        {
+        let have_required_privileges = match self.required_privilege {
+            PrivilegeLevel::Normal => true,
+            PrivilegeLevel::Admin => users.has_admin_privileges(user_id).await?,
+            PrivilegeLevel::SuperAdmin => users.is_super_admin(user_id).await?,
+        };
+
+        if !have_required_privileges {
             bot.send_message(chat.id, "У вас недостаточно прав").await?;
             return Ok(false);
         }
@@ -279,7 +283,7 @@ impl Router {
             return Ok(());
         };
 
-        if let Err(err) = profile::check_username(&ctx.db, &from).await {
+        if let Err(err) = profile::check_username(&ctx.users, &from).await {
             error!("failed check registration: {}", err);
         }
 
@@ -311,7 +315,7 @@ impl Router {
 
             let allowed = handler
                 .opts
-                .check(&ctx.bot, &ctx.db, &chat, from.id)
+                .check(&ctx.bot, &ctx.users, &chat, from.id)
                 .await?;
 
             if allowed {
@@ -364,7 +368,7 @@ impl Router {
 
         let allowed = handler
             .opts
-            .check(&ctx.bot, &ctx.db, info.message.chat(), info.from.id)
+            .check(&ctx.bot, &ctx.users, info.message.chat(), info.from.id)
             .await?;
 
         if allowed {

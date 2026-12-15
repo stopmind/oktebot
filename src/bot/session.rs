@@ -1,4 +1,4 @@
-use crate::{bot::support::SupportCategory, oknoid::DropId};
+use crate::{bot::support::SupportCategory, db::DropId};
 use std::{collections::BTreeMap, sync::Mutex};
 use teloxide::prelude::UserId;
 

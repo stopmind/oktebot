@@ -12,11 +12,12 @@ use crate::{
         session::{SessionState, Sessions},
         support,
         support::SupportCategory,
-        utils::{UtilError, menu_button},
+        utils::menu_button,
     },
     config::Config,
+    db::{Database, DropId, Role},
     fmt_callback,
-    oknoid::{DropId, OknoId, Role},
+    model::users::Users,
 };
 use log::error;
 use std::{fmt::Write, iter};
@@ -32,13 +33,14 @@ use teloxide::{
 
 async fn unit_info(
     bot: &Bot,
-    db: &OknoId,
+    db: &Database,
+    users: &Users,
     config: &Config,
     user_id: UserId,
     chat_id: ChatId,
     from_menu: bool,
 ) -> anyhow::Result<()> {
-    if db.check_role(user_id, Role::OknoUnit).await? {
+    if users.have_role(user_id, Role::OknoUnit).await? {
         let drops = db.get_latest_drops(0, 3).await?;
 
         let mut drop_completeness = Vec::with_capacity(drops.len());
@@ -90,7 +92,7 @@ async fn unit_info(
             .reply_markup(markup)
             .await?;
     } else {
-        let exist = db.users_exist(user_id).await?;
+        let exist = users.user_exist(user_id).await?;
         let button = if exist {
             InlineKeyboardButton::callback("Стать OknoUnit", UNIT_JOIN_CALLBACK)
         } else {
@@ -157,6 +159,7 @@ pub async fn on_unit_info_command(
     unit_info(
         &ctx.bot,
         &ctx.db,
+        &ctx.users,
         &ctx.config,
         info.from.id,
         info.chat.id,
@@ -171,7 +174,16 @@ pub async fn on_unit_info_callback(
     _: (),
 ) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    unit_info(&ctx.bot, &ctx.db, &ctx.config, info.from.id, chat_id, true).await?;
+    unit_info(
+        &ctx.bot,
+        &ctx.db,
+        &ctx.users,
+        &ctx.config,
+        info.from.id,
+        chat_id,
+        true,
+    )
+    .await?;
     Ok(())
 }
 
@@ -181,7 +193,7 @@ pub async fn on_unit_join_callback(
     _: (),
 ) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    if ctx.db.give_role(info.from.id, Role::OknoUnit).await? {
+    if ctx.users.give_role(info.from.id, Role::OknoUnit).await? {
         ctx.bot
             .send_message(chat_id, "Вы стали OknoUnit!")
             .reply_markup(InlineKeyboardMarkup::new([[
@@ -201,13 +213,10 @@ pub async fn on_unit_accept_report_callback(
     let message_id = info.message.id();
 
     let unit_id = UserId(unit_id);
-    let user_names = ctx
-        .db
-        .get_user_names(unit_id)
-        .ok_or(UtilError::FailedGetUser)?;
+    let user_names = ctx.users.get_user_names(unit_id).await?;
 
     if ctx.db.mark_drop_completed(drop_id, unit_id).await? {
-        let new_rep = ctx.db.add_reputation(unit_id, rep_count).await?;
+        let new_rep = ctx.users.add_reputation(unit_id, rep_count).await?;
         ctx.bot.send_message(
             chat.id,
             format!("Дроп был отмечен как выполненный для {user_names}.\nОбновленная репутация: {new_rep}"),
@@ -295,7 +304,7 @@ pub async fn on_unit_report_message(
 
 async fn unit_report(
     bot: &Bot,
-    db: &OknoId,
+    db: &Database,
     sessions: &Sessions,
     drop_id: DropId,
     user_id: UserId,
@@ -376,7 +385,7 @@ pub async fn on_drop_command(
 
     let mut request = ctx.bot.send_message(UserId(0), text).reply_markup(markup);
 
-    for unit in ctx.db.get_users_by_role(Role::OknoUnit).await? {
+    for unit in ctx.users.get_users_with_role(Role::OknoUnit).await? {
         request.chat_id = unit.into();
         let res = request.send_ref().await;
 

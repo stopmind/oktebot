@@ -6,7 +6,7 @@ use crate::{
         session::{SessionState, Sessions},
         utils::{cancel_button, menu_button},
     },
-    oknoid::OknoId,
+    db::Database,
 };
 use anyhow::{Result, anyhow};
 use log::{error, info, warn};
@@ -296,7 +296,7 @@ pub async fn on_index_help_callback(ctx: &BotContext, info: &CallbackInfo, (): (
     Ok(())
 }
 
-async fn check_games(bot: &Bot, db: &OknoId, itch: &ItchApi) -> Result<()> {
+async fn check_games(bot: &Bot, db: &Database, itch: &ItchApi) -> Result<()> {
     let full_game_check = async |game_id: i32| -> Result<(GameDataById, bool)> {
         let data = itch.get_game_data_by_id(game_id).await?;
         itch.check_game_index(game_id, data.title.as_str())
@@ -351,7 +351,7 @@ async fn check_games(bot: &Bot, db: &OknoId, itch: &ItchApi) -> Result<()> {
     Ok(())
 }
 
-pub async fn check_games_index_worker(bot: Bot, itch: ItchApi, db: Arc<OknoId>) {
+pub async fn check_games_index_worker(bot: Bot, itch: ItchApi, db: Arc<Database>) {
     loop {
         if let Err(err) = check_games(&bot, &db, &itch).await {
             error!("error check games index: {err}");

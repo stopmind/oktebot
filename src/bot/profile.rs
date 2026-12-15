@@ -1,4 +1,5 @@
 use crate::{
+    AResult,
     bot::{
         BotContext,
         args::{Mention, get_args},
@@ -7,14 +8,15 @@ use crate::{
             BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
         },
         session::{SessionState, Sessions},
-        utils::{UtilResult, get_exactly_one_user, menu_button},
+        utils::{get_exactly_one_user, menu_button},
     },
     config::Config,
+    db::Role,
     fmt_callback,
-    oknoid::{IdError, OknoId, Role, UserInfo},
+    model::users::{UserAlreadyExist, UserNotFound, Users},
 };
 use log::error;
-use std::{collections::BTreeSet, fmt::Write, iter, str::FromStr, sync::Arc};
+use std::{fmt::Write, iter, str::FromStr, sync::Arc};
 use teloxide::{
     Bot,
     payloads::{SendMessageSetters, SendPhotoSetters},
@@ -26,11 +28,10 @@ use teloxide::{
 };
 use tokio::sync::broadcast::error::RecvError;
 
-pub async fn check_username(db: &OknoId, user: &User) -> UtilResult {
-    if db.check_user_exists(user.id) {
-        db.update_names(user.id, user.username.as_deref(), user.first_name.as_str())
-            .await?;
-    }
+pub async fn check_username(users: &Users, user: &User) -> AResult<()> {
+    users
+        .update_user_names(user.id, user.username.as_deref(), user.first_name.as_str())
+        .await?;
 
     Ok(())
 }
@@ -40,9 +41,9 @@ async fn bio(
     sessions: &Sessions,
     user_id: UserId,
     chat: &Chat,
-    db: &OknoId,
+    users: &Users,
 ) -> anyhow::Result<()> {
-    if !db.users_exist(user_id).await? {
+    if !users.user_exist(user_id).await? {
         bot.send_message(chat.id, "У вас нет профиля.").await?;
         return Ok(());
     }
@@ -62,7 +63,14 @@ async fn bio(
 }
 
 pub async fn on_bio_command(ctx: &BotContext, info: &CommandInfo, _args: ()) -> anyhow::Result<()> {
-    bio(&ctx.bot, &ctx.sessions, info.from.id, &info.chat, &ctx.db).await?;
+    bio(
+        &ctx.bot,
+        &ctx.sessions,
+        info.from.id,
+        &info.chat,
+        &ctx.users,
+    )
+    .await?;
     Ok(())
 }
 
@@ -72,7 +80,7 @@ pub async fn on_bio_callback(ctx: &BotContext, info: &CallbackInfo, _: ()) -> an
         &ctx.sessions,
         info.from.id,
         info.message.chat(),
-        &ctx.db,
+        &ctx.users,
     )
     .await?;
     Ok(())
@@ -99,13 +107,13 @@ pub async fn on_bio_message(
 
     ctx.sessions.set(user.id, SessionState::Empty);
 
-    let result = ctx.db.set_bio(user.id, Some(text)).await;
+    let result = ctx.users.set_bio(user.id, Some(text)).await;
     if let Err(error) = result {
         ctx.bot
             .send_message(message.chat.id, "Не удалось изменить описание.")
             .reply_markup(InlineKeyboardMarkup::new([[menu_button()]]))
             .await?;
-        Err(error.into())
+        Err(error)
     } else {
         ctx.bot
             .send_message(message.chat.id, "Описание профиля обновлено.")
@@ -117,15 +125,15 @@ pub async fn on_bio_message(
 
 async fn send_profile(
     bot: &Bot,
-    db: &OknoId,
+    users: &Users,
     chat_id: ChatId,
     user_id: UserId,
     is_me: bool,
     menu_button: bool,
 ) -> anyhow::Result<()> {
-    let info = match db.get_user_info(user_id).await {
+    let info = match users.get_user_info(user_id).await {
         Ok(info) => info,
-        Err(IdError::UserNotFound(_)) if is_me => {
+        Err(err) if err.is::<UserNotFound>() && is_me => {
             bot.send_message(chat_id, "Вы не зарегистрированы!")
                 .reply_markup(InlineKeyboardMarkup::new([
                     menu_button.then(|| InlineKeyboardButton::callback("В меню", MENU_CALLBACK))
@@ -134,7 +142,7 @@ async fn send_profile(
 
             return Ok(());
         }
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(err),
     };
 
     let mut text = if let Some(username) = info.username.as_deref() {
@@ -176,18 +184,26 @@ pub async fn on_info_command(
     info: &CommandInfo,
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
-    let user_id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
-    send_profile(&ctx.bot, &ctx.db, info.chat.id, user_id, false, false).await?;
+    let user_id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
+    send_profile(&ctx.bot, &ctx.users, info.chat.id, user_id, false, false).await?;
     Ok(())
 }
 
 pub async fn on_me_command(ctx: &BotContext, info: &CommandInfo, _args: ()) -> anyhow::Result<()> {
-    send_profile(&ctx.bot, &ctx.db, info.chat.id, info.from.id, true, false).await
+    send_profile(
+        &ctx.bot,
+        &ctx.users,
+        info.chat.id,
+        info.from.id,
+        true,
+        false,
+    )
+    .await
 }
 
 pub async fn on_me_callback(ctx: &BotContext, info: &CallbackInfo, _: ()) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    send_profile(&ctx.bot, &ctx.db, chat_id, info.from.id, true, true).await?;
+    send_profile(&ctx.bot, &ctx.users, chat_id, info.from.id, true, true).await?;
     Ok(())
 }
 
@@ -199,7 +215,7 @@ pub async fn on_profile_callback(
     let chat_id = info.message.chat().id;
     let user_id = UserId(user_id);
 
-    send_profile(&ctx.bot, &ctx.db, chat_id, user_id, false, false).await?;
+    send_profile(&ctx.bot, &ctx.users, chat_id, user_id, false, false).await?;
     Ok(())
 }
 
@@ -208,9 +224,9 @@ pub async fn on_add_admin_command(
     info: &CommandInfo,
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
-    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+    let id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
 
-    let changed = ctx.db.give_role(id, Role::Admin).await?;
+    let changed = ctx.users.give_role(id, Role::Admin).await?;
     let msg = if changed {
         "Пользователь назначен админом."
     } else {
@@ -227,9 +243,9 @@ pub async fn on_del_admin(
     info: &CommandInfo,
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
-    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+    let id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
 
-    let changed = ctx.db.take_role(id, Role::Admin).await?;
+    let changed = ctx.users.take_role(id, Role::Admin).await?;
     let msg = if changed {
         "Пользователь более не является админом."
     } else {
@@ -246,8 +262,8 @@ pub async fn on_change_rep(
     info: &CommandInfo,
     (mention, rep): (Mention, i32),
 ) -> anyhow::Result<()> {
-    let target_id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
-    let new_rep = ctx.db.add_reputation(target_id, rep).await?;
+    let target_id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
+    let new_rep = ctx.users.add_reputation(target_id, rep).await?;
 
     ctx.bot
         .send_message(info.chat.id, format!("Обновленная репутация: {new_rep}"))
@@ -258,14 +274,14 @@ pub async fn on_change_rep(
 
 async fn top(
     bot: &Bot,
-    db: &OknoId,
+    users: &Users,
     config: &Config,
     chat_id: ChatId,
     page: u32,
 ) -> anyhow::Result<()> {
     const PAGE_SIZE: u32 = 20;
-    let top_data = db.get_top(page * PAGE_SIZE, PAGE_SIZE).await?;
-    let users_count = db.users_count().await?;
+    let top_data = users.get_top(page * PAGE_SIZE, PAGE_SIZE).await?;
+    let users_count = users.users_count().await?;
     let pages_count = users_count.div_ceil(PAGE_SIZE);
 
     let mut text = format!(
@@ -320,7 +336,7 @@ async fn top(
 }
 
 pub async fn on_top_command(ctx: &BotContext, info: &CommandInfo, _args: ()) -> anyhow::Result<()> {
-    top(&ctx.bot, &ctx.db, &ctx.config, info.chat.id, 0).await
+    top(&ctx.bot, &ctx.users, &ctx.config, info.chat.id, 0).await
 }
 
 pub async fn on_top_callback(
@@ -329,7 +345,7 @@ pub async fn on_top_callback(
     (page,): (u32,),
 ) -> anyhow::Result<()> {
     let chat = info.message.chat();
-    top(&ctx.bot, &ctx.db, &ctx.config, chat.id, page).await?;
+    top(&ctx.bot, &ctx.users, &ctx.config, chat.id, page).await?;
     Ok(())
 }
 
@@ -339,9 +355,9 @@ async fn change_banned_state_command(
     mention: Mention,
     banned: bool,
 ) -> anyhow::Result<()> {
-    let target = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+    let target = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
 
-    let changed = ctx.db.set_user_banned(target, banned).await?;
+    let changed = ctx.users.set_user_banned(target, banned).await?;
     let response = if banned {
         if changed {
             "Пользователь забанен."
@@ -390,26 +406,16 @@ async fn on_reg(
     path: RegistrationPath,
 ) -> anyhow::Result<()> {
     match ctx
-        .db
-        .register_user(
-            from.id,
-            UserInfo {
-                username: from.username.clone(),
-                first_name: from.first_name.clone(),
-                roles: BTreeSet::new(),
-                is_banned: false,
-                reputation: 0,
-                bio: None,
-            },
-        )
+        .users
+        .register_user(from.id, from.username.as_deref(), from.first_name.as_ref())
         .await
     {
-        Err(IdError::UserExists(_)) => {
+        Err(err) if err.is::<UserAlreadyExist>() => {
             ctx.bot
                 .send_message(chat.id, "Вы уже были зарегистрированы.")
                 .await?;
         }
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(err),
         Ok(_) => {
             use RegistrationPath::*;
             let msg = if path == OknoUnit {
@@ -463,10 +469,10 @@ pub async fn on_unit_reg_callback(
 }
 
 pub async fn on_forget_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
-    match ctx.db.remove_user(info.from.id).await {
-        Err(IdError::UserNotFound(_)) =>
+    match ctx.users.remove_user(info.from.id).await {
+        Err(err) if err.is::<UserNotFound>() =>
             ctx.bot.send_message(info.chat.id, "Вы и не были зарегистрированы. К чему же такая паника?").await?,
-        Err(err) => return Err(err.into()),
+        Err(err) => return Err(err),
         Ok(_) =>
             ctx.bot.send_message(info.chat.id, "Ваш профиль был удален. Более у вас нет НИЧЕГО: НИ РОЛЕЙ, НИ РЕПУТАЦИИ, НИ ФИДБЕКА! ВЫ НИКТО!").await?
     };
@@ -479,9 +485,9 @@ pub async fn on_add_moderator_command(
     info: &CommandInfo,
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
-    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+    let id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
 
-    let changed = ctx.db.give_role(id, Role::SubmitModerator).await?;
+    let changed = ctx.users.give_role(id, Role::SubmitModerator).await?;
     let msg = if changed {
         "Пользователь назначен модератором сабмитов."
     } else {
@@ -498,9 +504,9 @@ pub async fn on_del_moderator_command(
     info: &CommandInfo,
     (mention,): (Mention,),
 ) -> anyhow::Result<()> {
-    let id = get_exactly_one_user(&ctx.bot, &ctx.db, info.chat.id, &mention).await?;
+    let id = get_exactly_one_user(&ctx.bot, &ctx.users, info.chat.id, &mention).await?;
 
-    let changed = ctx.db.take_role(id, Role::SubmitModerator).await?;
+    let changed = ctx.users.take_role(id, Role::SubmitModerator).await?;
     let msg = if changed {
         "Пользователь более не является модератором сабмитов."
     } else {
@@ -577,14 +583,14 @@ pub async fn on_notify_targets(
             return Ok(());
         };
 
-        let user_id = get_exactly_one_user(&ctx.bot, &ctx.db, message.chat.id, &mention).await?;
+        let user_id = get_exactly_one_user(&ctx.bot, &ctx.users, message.chat.id, &mention).await?;
         users.push(user_id);
     }
 
     ctx.sessions.set(user.id, SessionState::Empty);
 
     for user_id in users {
-        ctx.db.add_notification(user_id, &title, &body).await?;
+        ctx.users.send_notification(user_id, &title, &body).await?;
     }
 
     ctx.bot
@@ -594,14 +600,14 @@ pub async fn on_notify_targets(
 }
 
 pub async fn notifications_worker(ctx: Arc<BotContext>) {
-    let mut receiver = ctx.db.get_notifications_receiver();
+    let mut receiver = ctx.users.get_notifications_receiver();
     loop {
         match receiver.recv().await {
             Ok(notification) => {
                 let text = format!("<b>{}</b>\n\n{}", notification.title, notification.body);
                 let _ = ctx
                     .bot
-                    .send_message(notification.user, text)
+                    .send_message(notification.user_id, text)
                     .parse_mode(ParseMode::Html)
                     .await;
             }

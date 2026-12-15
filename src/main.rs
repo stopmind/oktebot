@@ -1,12 +1,13 @@
-mod api;
 mod bot;
 mod config;
-pub mod login;
-mod oknoid;
+mod db;
+pub mod model;
 
-use crate::{api::serve_api, bot::start_bot, config::Config, login::Login, oknoid::OknoId};
+use crate::{bot::start_bot, config::Config, db::Database, model::users::Users};
 use log::{LevelFilter, error};
 use std::{env, sync::Arc};
+
+type AResult<T> = anyhow::Result<T>;
 
 async fn start() -> anyhow::Result<()> {
     let config_path = env::var("OKTEBOT_CONFIG");
@@ -17,23 +18,10 @@ async fn start() -> anyhow::Result<()> {
 
     let config = Arc::new(Config::read(config_path)?);
 
-    let db = Arc::new(OknoId::open(config.clone()).await?);
-    let login = Arc::new(Login::default());
+    let db = Arc::new(Database::open(&config.db_url).await?);
+    let users = Users::new(&config);
 
-    tokio::spawn(login.clone().clear_token_worker());
-
-    tokio::spawn({
-        let db = db.clone();
-        let login = login.clone();
-        let config = config.clone();
-
-        async {
-            if let Err(err) = serve_api(db, login, config).await {
-                error!("api server error: {}", err);
-            }
-        }
-    });
-    start_bot(config, db, login).await
+    start_bot(config, db, users).await
 }
 
 #[tokio::main()]
