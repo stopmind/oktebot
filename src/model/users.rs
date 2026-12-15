@@ -1,18 +1,23 @@
 #![allow(unused)]
 
-use crate::{AResult, config::Config, db::Role};
-use reqwest::Client;
-use serde::Deserialize;
+use crate::{config::Config, db::Role, AError, AResult};
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fmt::{Display, Formatter},
 };
-use teloxide::types::UserId;
+use futures::TryStreamExt;
+use log::error;
+use reqwest_websocket::{Message, Upgrade, WebSocket};
+use teloxide::types::{User, UserId};
 use thiserror::Error;
-use tokio::sync::broadcast::Receiver;
+use tokio::sync::broadcast;
+use tokio::sync::broadcast::{Receiver, Sender};
 
 pub struct Users {
     client: Client,
+    notifications_receiver: Receiver<Notification>,
 }
 
 #[derive(Deserialize)]
@@ -47,54 +52,153 @@ pub struct UserNotFound;
 #[error("user already exists")]
 pub struct UserAlreadyExist;
 
+trait UsersResultExt<T> {
+    fn not_found_user(self) -> AResult<T>;
+}
+
+impl<T> UsersResultExt<T> for reqwest::Result<T> {
+    fn not_found_user(self) -> AResult<T> {
+        self.map_err(|err| -> AError {
+            if err.status() == Some(StatusCode::NOT_FOUND) {
+                UserNotFound.into()
+            } else {
+                err.into()
+            }
+        })
+    }
+}
+
+async fn connect_to_notifications_websocket(client: &Client) -> AResult<WebSocket> {
+    client.get("ws://_/notifications_ws")
+        .upgrade()
+        .send()
+        .await?
+        .into_websocket().await
+        .map_err(Into::into)
+}
+
+async fn listen_notifications(websocket: &mut WebSocket, sender: &Sender<Notification>) -> AResult<()> {
+    while let Some(message) = websocket.try_next().await? {
+        if let Message::Text(text) = message {
+            let notification = serde_json::from_str(&text)?;
+            let _ = sender.send(notification);
+        }
+    }
+
+    Ok(())
+}
+
+async fn notifications_worker(
+    client: Client,
+    sender: Sender<Notification>,
+) {
+    let mut websocket = match connect_to_notifications_websocket(&client).await {
+        Ok(websocket) => websocket,
+        Err(err) => {
+            error!("error connecting to notifications websocket: {}", err);
+            return;
+        }
+    };
+
+    if let Err(err) = listen_notifications(&mut websocket, &sender).await {
+        error!("error listening notifications: {}", err);
+    }
+}
+
 impl Users {
     pub fn new(config: &Config) -> Self {
+        let client = Client::builder()
+            .unix_socket(config.internal_api_socket_path.clone())
+            .build()
+            .unwrap();
+
+        let (sender, receiver) = broadcast::channel(20);
+
+        tokio::spawn(notifications_worker(client.clone(), sender));
+
         Self {
-            client: Client::builder()
-                .unix_socket(config.internal_api_socket_path.clone())
-                .build()
-                .unwrap(),
+            client,
+            notifications_receiver: receiver,
         }
     }
 
     pub fn get_notifications_receiver(&self) -> Receiver<Notification> {
-        todo!()
+        self.notifications_receiver.resubscribe()
     }
 
     pub async fn is_super_admin(&self, user_id: UserId) -> AResult<bool> {
-        todo!()
+        let info = self.get_user_info(user_id).await?;
+        Ok(info.roles.contains(&Role::SuperAdmin))
     }
 
     pub async fn has_admin_privileges(&self, user_id: UserId) -> AResult<bool> {
-        todo!()
+        let info = self.get_user_info(user_id).await?;
+        Ok(info.roles.contains(&Role::Admin) || info.roles.contains(&Role::SuperAdmin))
     }
 
     pub async fn user_exist(&self, user_id: UserId) -> AResult<bool> {
-        todo!()
+        Ok(
+            self.client.get(format!("http://_/users/{}", user_id))
+                .send()
+                .await?
+                .status()
+                .is_success()
+        )
     }
 
     pub async fn is_user_banned(&self, user_id: UserId) -> AResult<bool> {
-        todo!()
+        let info = self.get_user_info(user_id).await?;
+        Ok(info.is_banned)
     }
 
     pub async fn resolve_username(&self, username: &str) -> AResult<Option<UserId>> {
-        todo!()
+        let username = urlencoding::encode(username);
+        self.client.get(format!("http://_/users/by_username/{username}"))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn resolve_first_name(&self, first_name: &str) -> AResult<Vec<UserId>> {
-        todo!()
+        let first_name = urlencoding::encode(first_name);
+        self.client.get(format!("http://_/users/by_first_name/{first_name}"))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn get_user_names(&self, user_id: UserId) -> AResult<Names> {
-        todo!()
+        let info = self.get_user_info(user_id).await?;
+        Ok(Names {
+            username: info.username,
+            first_name: info.first_name,
+        })
     }
 
     pub async fn request_token(&self, user_id: UserId) -> AResult<String> {
-        todo!()
+        self.client.get(format!("http://_/users/{user_id}/token"))
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .text()
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn revoke_token(&self, user_id: UserId) -> AResult<()> {
-        todo!()
+        self.client.delete(format!("http://_/users/{user_id}/token"))
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?;
+        Ok(())
     }
 
     pub async fn update_user_names(
@@ -103,68 +207,190 @@ impl Users {
         username: Option<&str>,
         first_name: &str,
     ) -> AResult<()> {
-        todo!()
+        #[derive(Serialize)]
+        struct UpdateRequest<'s> {
+            username: Option<&'s str>,
+            first_name: &'s str,
+        }
+
+        self.client.post(format!("http://_/users/{user_id}/update_names"))
+            .json(&UpdateRequest { username, first_name })
+            .send()
+            .await?;
+        Ok(())
     }
 
     pub async fn set_bio(&self, user_id: UserId, bio: Option<&str>) -> AResult<()> {
-        todo!()
+        self.client.post(format!("http://_/users/{user_id}/bio"))
+            .json(&bio)
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?;
+        Ok(())
     }
 
     pub async fn get_user_info(&self, user_id: UserId) -> AResult<UserInfo> {
-        todo!()
+        self.client.get(format!("http://_/users/{user_id}"))
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .json().await
+            .map_err(Into::into)
     }
 
     pub async fn give_role(&self, user_id: UserId, role: Role) -> AResult<bool> {
-        todo!()
+        self.client.post(format!("http://_/users/{user_id}/give_role"))
+            .json(&role)
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .json().await
+            .map_err(Into::into)
     }
 
     pub async fn take_role(&self, user_id: UserId, role: Role) -> AResult<bool> {
-        todo!()
+        self.client.post(format!("http://_/users/{user_id}/take_role"))
+            .json(&role)
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .json().await
+            .map_err(Into::into)
     }
 
     pub async fn have_role(&self, user_id: UserId, role: Role) -> AResult<bool> {
-        todo!()
+        let info = self.get_user_info(user_id).await?;
+        Ok(info.roles.contains(&role))
     }
 
     pub async fn add_reputation(&self, user_id: UserId, points: i32) -> AResult<i32> {
-        todo!()
+        self.client.post(format!("http://_/users/{user_id}/add_rep"))
+            .json(&points)
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .json()
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn remove_user(&self, user_id: UserId) -> AResult<()> {
-        todo!()
+        self.client.delete(format!("http://_/users/{user_id}"))
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?;
+        Ok(())
     }
 
     pub async fn send_notification(&self, user_id: UserId, title: &str, body: &str) -> AResult<()> {
-        todo!()
+        #[derive(Serialize)]
+        struct Request<'a> {
+            title: &'a str,
+            body: &'a str,
+        }
+
+        self.client.post(format!("http://_/users/{user_id}/notifications"))
+            .json(&Request { title, body })
+            .send()
+            .await?
+            .error_for_status()?;
+        Ok(())
     }
 
     pub async fn users_count(&self) -> AResult<u32> {
-        todo!()
+        self.client.get("http://_/users/count")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .map_err(Into::into)
     }
 
-    pub async fn get_top(&self, offset: u32, size: u32) -> AResult<Vec<(UserId, i32, Names)>> {
-        todo!()
+    pub async fn get_top(&self, offset: u32, count: u32) -> AResult<Vec<(UserId, i32, Names)>> {
+        #[derive(Deserialize)]
+        struct TopResponse {
+            id: UserId,
+            rep: i32,
+            username: Option<String>,
+            first_name: String,
+        }
+
+        let response: Vec<_> = self.client.get(format!("http://_/top?offset={}&count={}", offset, count))
+            .send()
+            .await?
+            .error_for_status()?
+            .json().await?;
+
+        let top = response
+            .into_iter()
+            .map(|TopResponse { id, rep, username, first_name }| {
+                (id, rep, Names {
+                    username,
+                    first_name,
+                })
+            })
+            .collect();
+
+        Ok(top)
     }
 
     pub async fn set_user_banned(&self, user_id: UserId, banned: bool) -> AResult<bool> {
-        todo!()
+        self.client.post(format!("http://_/users/{user_id}/banned"))
+            .json(&banned)
+            .send()
+            .await?
+            .error_for_status()
+            .not_found_user()?
+            .json()
+            .await
+            .map_err(Into::into)
     }
 
     pub async fn register_user(
         &self,
-        user_id: UserId,
+        id: UserId,
         username: Option<&str>,
         first_name: &str,
     ) -> AResult<()> {
-        todo!()
+        #[derive(Serialize)]
+        struct RegisterRequest<'a> {
+            id: UserId,
+            username: Option<&'a str>,
+            first_name: &'a str,
+        }
+
+        self.client.post("http://_/users")
+            .json(& RegisterRequest { id, username, first_name })
+            .send()
+            .await?
+            .error_for_status()
+            .map_err(|err| -> AError {
+                if err.status() == Some(StatusCode::CONFLICT) {
+                    UserAlreadyExist.into()
+                } else {
+                    err.into()
+                }
+            });
+        Ok(())
     }
 
     pub async fn get_users_with_role(&self, role: Role) -> AResult<Vec<UserId>> {
-        todo!()
+        self.client.get(format!("http://_/users/with_role/{role}"))
+            .send().await?
+            .error_for_status()?
+            .json().await
+            .map_err(Into::into)
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Deserialize)]
 pub struct UserInfo {
     pub username: Option<String>,
     pub first_name: String,

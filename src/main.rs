@@ -8,6 +8,7 @@ use log::{LevelFilter, error};
 use std::{env, sync::Arc};
 
 type AResult<T> = anyhow::Result<T>;
+type AError = anyhow::Error;
 
 async fn start() -> anyhow::Result<()> {
     let config_path = env::var("OKTEBOT_CONFIG");

@@ -284,7 +284,7 @@ impl Router {
         };
 
         if let Err(err) = profile::check_username(&ctx.users, &from).await {
-            error!("failed check registration: {}", err);
+            error!("failed update user names: {:?}", err);
         }
 
         let text = text.text;

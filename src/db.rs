@@ -1,6 +1,6 @@
 use futures::{TryStreamExt, stream::StreamExt};
 use log::info;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{FromRow, PgPool, Type, migrate::Migrator};
 use std::fmt::{Display, Formatter};
 use teloxide::prelude::*;
@@ -16,7 +16,7 @@ pub enum DbError {
 
 pub type IdResult<T> = Result<T, DbError>;
 
-#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize)]
+#[derive(Copy, Clone, Eq, PartialEq, Ord, PartialOrd, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Admin = 1,
