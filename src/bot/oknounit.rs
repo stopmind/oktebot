@@ -40,7 +40,8 @@ async fn unit_info(
     chat_id: ChatId,
     from_menu: bool,
 ) -> anyhow::Result<()> {
-    if users.have_role(user_id, Role::OknoUnit).await? {
+    let exist = users.user_exist(user_id).await?;
+    if exist && users.have_role(user_id, Role::OknoUnit).await? {
         let drops = db.get_latest_drops(0, 3).await?;
 
         let mut drop_completeness = Vec::with_capacity(drops.len());
@@ -92,7 +93,6 @@ async fn unit_info(
             .reply_markup(markup)
             .await?;
     } else {
-        let exist = users.user_exist(user_id).await?;
         let button = if exist {
             InlineKeyboardButton::callback("Стать OknoUnit", UNIT_JOIN_CALLBACK)
         } else {

@@ -1,19 +1,21 @@
 #![allow(unused)]
 
-use crate::{config::Config, db::Role, AError, AResult};
+use crate::{AError, AResult, config::Config, db::Role};
+use futures::TryStreamExt;
+use log::error;
 use reqwest::{Client, StatusCode};
+use reqwest_websocket::{Message, Upgrade, WebSocket};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeSet,
     fmt::{Display, Formatter},
 };
-use futures::TryStreamExt;
-use log::error;
-use reqwest_websocket::{Message, Upgrade, WebSocket};
 use teloxide::types::{User, UserId};
 use thiserror::Error;
-use tokio::sync::broadcast;
-use tokio::sync::broadcast::{Receiver, Sender};
+use tokio::sync::{
+    broadcast,
+    broadcast::{Receiver, Sender},
+};
 
 pub struct Users {
     client: Client,
@@ -69,15 +71,20 @@ impl<T> UsersResultExt<T> for reqwest::Result<T> {
 }
 
 async fn connect_to_notifications_websocket(client: &Client) -> AResult<WebSocket> {
-    client.get("ws://_/notifications_ws")
+    client
+        .get("ws://_/notifications_ws")
         .upgrade()
         .send()
         .await?
-        .into_websocket().await
+        .into_websocket()
+        .await
         .map_err(Into::into)
 }
 
-async fn listen_notifications(websocket: &mut WebSocket, sender: &Sender<Notification>) -> AResult<()> {
+async fn listen_notifications(
+    websocket: &mut WebSocket,
+    sender: &Sender<Notification>,
+) -> AResult<()> {
     while let Some(message) = websocket.try_next().await? {
         if let Message::Text(text) = message {
             let notification = serde_json::from_str(&text)?;
@@ -88,10 +95,7 @@ async fn listen_notifications(websocket: &mut WebSocket, sender: &Sender<Notific
     Ok(())
 }
 
-async fn notifications_worker(
-    client: Client,
-    sender: Sender<Notification>,
-) {
+async fn notifications_worker(client: Client, sender: Sender<Notification>) {
     let mut websocket = match connect_to_notifications_websocket(&client).await {
         Ok(websocket) => websocket,
         Err(err) => {
@@ -137,13 +141,13 @@ impl Users {
     }
 
     pub async fn user_exist(&self, user_id: UserId) -> AResult<bool> {
-        Ok(
-            self.client.get(format!("http://_/users/{}", user_id))
-                .send()
-                .await?
-                .status()
-                .is_success()
-        )
+        Ok(self
+            .client
+            .get(format!("http://_/users/{}", user_id))
+            .send()
+            .await?
+            .status()
+            .is_success())
     }
 
     pub async fn is_user_banned(&self, user_id: UserId) -> AResult<bool> {
@@ -153,7 +157,8 @@ impl Users {
 
     pub async fn resolve_username(&self, username: &str) -> AResult<Option<UserId>> {
         let username = urlencoding::encode(username);
-        self.client.get(format!("http://_/users/by_username/{username}"))
+        self.client
+            .get(format!("http://_/users/by_username/{username}"))
             .send()
             .await?
             .error_for_status()?
@@ -164,7 +169,8 @@ impl Users {
 
     pub async fn resolve_first_name(&self, first_name: &str) -> AResult<Vec<UserId>> {
         let first_name = urlencoding::encode(first_name);
-        self.client.get(format!("http://_/users/by_first_name/{first_name}"))
+        self.client
+            .get(format!("http://_/users/by_first_name/{first_name}"))
             .send()
             .await?
             .error_for_status()?
@@ -182,7 +188,8 @@ impl Users {
     }
 
     pub async fn request_token(&self, user_id: UserId) -> AResult<String> {
-        self.client.get(format!("http://_/users/{user_id}/token"))
+        self.client
+            .get(format!("http://_/users/{user_id}/token"))
             .send()
             .await?
             .error_for_status()
@@ -193,7 +200,8 @@ impl Users {
     }
 
     pub async fn revoke_token(&self, user_id: UserId) -> AResult<()> {
-        self.client.delete(format!("http://_/users/{user_id}/token"))
+        self.client
+            .delete(format!("http://_/users/{user_id}/token"))
             .send()
             .await?
             .error_for_status()
@@ -213,15 +221,20 @@ impl Users {
             first_name: &'s str,
         }
 
-        self.client.post(format!("http://_/users/{user_id}/update_names"))
-            .json(&UpdateRequest { username, first_name })
+        self.client
+            .post(format!("http://_/users/{user_id}/update_names"))
+            .json(&UpdateRequest {
+                username,
+                first_name,
+            })
             .send()
             .await?;
         Ok(())
     }
 
     pub async fn set_bio(&self, user_id: UserId, bio: Option<&str>) -> AResult<()> {
-        self.client.post(format!("http://_/users/{user_id}/bio"))
+        self.client
+            .post(format!("http://_/users/{user_id}/bio"))
             .json(&bio)
             .send()
             .await?
@@ -231,34 +244,40 @@ impl Users {
     }
 
     pub async fn get_user_info(&self, user_id: UserId) -> AResult<UserInfo> {
-        self.client.get(format!("http://_/users/{user_id}"))
+        self.client
+            .get(format!("http://_/users/{user_id}"))
             .send()
             .await?
             .error_for_status()
             .not_found_user()?
-            .json().await
+            .json()
+            .await
             .map_err(Into::into)
     }
 
     pub async fn give_role(&self, user_id: UserId, role: Role) -> AResult<bool> {
-        self.client.post(format!("http://_/users/{user_id}/give_role"))
+        self.client
+            .post(format!("http://_/users/{user_id}/give_role"))
             .json(&role)
             .send()
             .await?
             .error_for_status()
             .not_found_user()?
-            .json().await
+            .json()
+            .await
             .map_err(Into::into)
     }
 
     pub async fn take_role(&self, user_id: UserId, role: Role) -> AResult<bool> {
-        self.client.post(format!("http://_/users/{user_id}/take_role"))
+        self.client
+            .post(format!("http://_/users/{user_id}/take_role"))
             .json(&role)
             .send()
             .await?
             .error_for_status()
             .not_found_user()?
-            .json().await
+            .json()
+            .await
             .map_err(Into::into)
     }
 
@@ -268,7 +287,8 @@ impl Users {
     }
 
     pub async fn add_reputation(&self, user_id: UserId, points: i32) -> AResult<i32> {
-        self.client.post(format!("http://_/users/{user_id}/add_rep"))
+        self.client
+            .post(format!("http://_/users/{user_id}/add_rep"))
             .json(&points)
             .send()
             .await?
@@ -280,7 +300,8 @@ impl Users {
     }
 
     pub async fn remove_user(&self, user_id: UserId) -> AResult<()> {
-        self.client.delete(format!("http://_/users/{user_id}"))
+        self.client
+            .delete(format!("http://_/users/{user_id}"))
             .send()
             .await?
             .error_for_status()
@@ -295,7 +316,8 @@ impl Users {
             body: &'a str,
         }
 
-        self.client.post(format!("http://_/users/{user_id}/notifications"))
+        self.client
+            .post(format!("http://_/users/{user_id}/notifications"))
             .json(&Request { title, body })
             .send()
             .await?
@@ -304,7 +326,8 @@ impl Users {
     }
 
     pub async fn users_count(&self) -> AResult<u32> {
-        self.client.get("http://_/users/count")
+        self.client
+            .get("http://_/users/count")
             .send()
             .await?
             .error_for_status()?
@@ -322,27 +345,42 @@ impl Users {
             first_name: String,
         }
 
-        let response: Vec<_> = self.client.get(format!("http://_/top?offset={}&count={}", offset, count))
+        let response: Vec<_> = self
+            .client
+            .get(format!("http://_/top?offset={}&count={}", offset, count))
             .send()
             .await?
             .error_for_status()?
-            .json().await?;
+            .json()
+            .await?;
 
         let top = response
             .into_iter()
-            .map(|TopResponse { id, rep, username, first_name }| {
-                (id, rep, Names {
-                    username,
-                    first_name,
-                })
-            })
+            .map(
+                |TopResponse {
+                     id,
+                     rep,
+                     username,
+                     first_name,
+                 }| {
+                    (
+                        id,
+                        rep,
+                        Names {
+                            username,
+                            first_name,
+                        },
+                    )
+                },
+            )
             .collect();
 
         Ok(top)
     }
 
     pub async fn set_user_banned(&self, user_id: UserId, banned: bool) -> AResult<bool> {
-        self.client.post(format!("http://_/users/{user_id}/banned"))
+        self.client
+            .post(format!("http://_/users/{user_id}/banned"))
             .json(&banned)
             .send()
             .await?
@@ -366,8 +404,13 @@ impl Users {
             first_name: &'a str,
         }
 
-        self.client.post("http://_/users")
-            .json(& RegisterRequest { id, username, first_name })
+        self.client
+            .post("http://_/users")
+            .json(&RegisterRequest {
+                id,
+                username,
+                first_name,
+            })
             .send()
             .await?
             .error_for_status()
@@ -382,10 +425,13 @@ impl Users {
     }
 
     pub async fn get_users_with_role(&self, role: Role) -> AResult<Vec<UserId>> {
-        self.client.get(format!("http://_/users/with_role/{role}"))
-            .send().await?
+        self.client
+            .get(format!("http://_/users/with_role/{role}"))
+            .send()
+            .await?
             .error_for_status()?
-            .json().await
+            .json()
+            .await
             .map_err(Into::into)
     }
 }
