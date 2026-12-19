@@ -25,6 +25,8 @@ use teloxide::{
         InputFile, Message, ParseMode, User, UserId,
     },
 };
+use crate::bot::utils;
+use crate::model::internal::UserInfo;
 
 pub async fn check_username(users: &Internal, user: &User) -> AResult<()> {
     users
@@ -597,3 +599,49 @@ pub async fn on_notify_targets(
     Ok(())
 }
 
+macro_rules! link_command_handler {
+    ($name:ident => $link:ident) => {
+        pub async fn $name(
+            ctx: &BotContext,
+            info: &CommandInfo,
+            _: (),
+        ) -> anyhow::Result<()> {
+            let user_id = if let Some(user) = info.reply_to_message.as_ref().and_then(|m| m.from.as_ref()) {
+                user.id
+            } else {
+                let args = get_args(&info.text).trim_end();
+                if let Ok(mention) = Mention::from_str(args) {
+                    utils::get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention).await?
+                } else {
+                    ctx.bot.send_message(info.chat.id, "Некорректное использование команды.").await?;
+                    return Ok(());
+                }
+            };
+
+            let res = ctx.internal.get_user_info(user_id).await;
+            let link = match res {
+                Err(err) if err.is::<UserNotFound>() => {
+                    ctx.bot.send_message(info.chat.id, "У пользователя нет профиля.").await?;
+                    return Ok(());
+                }
+                Ok(UserInfo { $link: Some(link), ..}) => link,
+                Ok(..) => {
+                    ctx.bot.send_message(info.chat.id, "У пользователя не указана эта ссылка.").await?;
+                    return Ok(());
+                },
+                Err(err) => return Err(err),
+            };
+
+            ctx.bot.send_message(info.chat.id, link).await?;
+            Ok(())
+        }
+    };
+}
+
+link_command_handler!(on_itch_command => itch);
+link_command_handler!(on_youtube_command => youtube);
+link_command_handler!(on_telegram_command => tg_channel);
+link_command_handler!(on_soundcloud_command => soundcloud);
+link_command_handler!(on_bandcamp_command => bandcamp);
+link_command_handler!(on_github_command => github);
+link_command_handler!(on_boosty_command => boosty);

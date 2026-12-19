@@ -119,6 +119,7 @@ pub struct CommandInfo {
     pub from: User,
     pub chat: Chat,
     pub text: String,
+    pub reply_to_message: Option<Box<Message>>,
 }
 
 impl CommandHandler {
@@ -274,6 +275,7 @@ impl Router {
             chat,
             kind:
                 MessageKind::Common(MessageCommon {
+                    reply_to_message,
                     media_kind: MediaKind::Text(text),
                     ..
                 }),
@@ -324,6 +326,7 @@ impl Router {
                     from,
                     chat,
                     text,
+                    reply_to_message
                 };
                 (handler.func)(ctx, &info).await?;
             }

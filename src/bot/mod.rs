@@ -1,18 +1,13 @@
-use crate::{
-    bot::{
-        index::{ItchApi, Limiter},
-        router::{CallbackInfo, CommandInfo},
-        scheme::{
-            HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
-            TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
-        },
-        session::{SessionState, Sessions},
-        utils::menu_button,
+use crate::{bot::{
+    index::{ItchApi, Limiter},
+    router::{CallbackInfo, CommandInfo},
+    scheme::{
+        HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
+        TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
     },
-    config::Config,
-    db::Database,
-    model::internal::Internal,
-};
+    session::{SessionState, Sessions},
+    utils::menu_button,
+}, config::Config, db::Database, model::internal::Internal, w};
 use log::{error, info};
 use std::sync::Arc;
 use teloxide::{
@@ -22,6 +17,7 @@ use teloxide::{
         BotCommand, Chat, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me, ParseMode,
     },
 };
+use crate::bot::router::HandlerOptions;
 
 mod args;
 mod auth;
@@ -150,6 +146,13 @@ pub async fn send_help_message(
         /reg - регистрация.\n\
         /forget - удаления профиля.\n\
         /random - рандомный сабмит.\n\
+        /itch - itch пользователя.\n\
+        /youtube - youtube пользователя.\n\
+        /telegram - telegram канал пользователя.\n\
+        /soundcloud - soundcloud пользователя.\n\
+        /bandcamp - bandcamp пользователя.\n\
+        /github - github пользователя.\n\
+        /boosty - boosty пользователя.\n\
     "
     .to_owned();
 
@@ -211,6 +214,13 @@ pub async fn set_commands(bot: &Bot) -> anyhow::Result<()> {
         BotCommand::new("reg", "регистрация"),
         BotCommand::new("forget", "удалить профиль"),
         BotCommand::new("random", "рандомный сабмит"),
+        BotCommand::new("itch", "itch пользователя"),
+        BotCommand::new("youtube", "youtube пользователя"),
+        BotCommand::new("telegram", "telegram канал пользователя"),
+        BotCommand::new("soundcloud", "soundcloud пользователя"),
+        BotCommand::new("bandcamp", "bandcamp пользователя"),
+        BotCommand::new("github", "github пользователя"),
+        BotCommand::new("boosty", "boosty пользователя"),
     ])
     .await?;
 

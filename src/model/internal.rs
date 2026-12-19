@@ -473,4 +473,12 @@ pub struct UserInfo {
     pub is_banned: bool,
     pub reputation: i32,
     pub bio: Option<String>,
+    pub itch: Option<String>,
+    pub youtube: Option<String>,
+    pub tg_channel: Option<String>,
+    pub soundcloud: Option<String>,
+    pub bandcamp: Option<String>,
+    pub github: Option<String>,
+    pub boosty: Option<String>,
+    pub site: Option<String>,
 }

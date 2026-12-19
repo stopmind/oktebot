@@ -91,6 +91,13 @@ pub fn scheme() -> Router {
         .command("notify", w!(on_notify_command), HandlerOptions::empty()
             .required_privilege(PrivilegeLevel::SuperAdmin))
         .command("random", w!(on_random_command), HandlerOptions::empty())
+        .command("itch", w!(on_itch_command), HandlerOptions::empty())
+        .command("youtube", w!(on_youtube_command), HandlerOptions::empty())
+        .command("telegram", w!(on_telegram_command), HandlerOptions::empty())
+        .command("soundcloud", w!(on_soundcloud_command), HandlerOptions::empty())
+        .command("bandcamp", w!(on_bandcamp_command), HandlerOptions::empty())
+        .command("github", w!(on_github_command), HandlerOptions::empty())
+        .command("boosty", w!(on_boosty_command), HandlerOptions::empty())
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())
         .callback(HELP_CALLBACK, w!(on_help_callback), HandlerOptions::empty())
