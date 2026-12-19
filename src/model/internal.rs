@@ -452,6 +452,17 @@ impl Internal {
             .await
             .map_err(Into::into)
     }
+
+    pub async fn random(&self) -> AResult<Submission> {
+        self.client
+            .get("http://_/submissions/random")
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await
+            .map_err(Into::into)
+    }
 }
 
 #[derive(Default, Deserialize)]

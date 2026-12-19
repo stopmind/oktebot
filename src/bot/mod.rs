@@ -34,6 +34,7 @@ pub mod session;
 pub mod support;
 pub mod utils;
 mod events;
+mod submissions;
 
 pub struct BotContext {
     pub bot: Bot,
@@ -148,6 +149,7 @@ pub async fn send_help_message(
         /deact - деактивировать токен.\n\
         /reg - регистрация.\n\
         /forget - удаления профиля.\n\
+        /random - рандомный сабмит.\n\
     "
     .to_owned();
 
@@ -208,6 +210,7 @@ pub async fn set_commands(bot: &Bot) -> anyhow::Result<()> {
         BotCommand::new("auth", "получить токен входа"),
         BotCommand::new("reg", "регистрация"),
         BotCommand::new("forget", "удалить профиль"),
+        BotCommand::new("random", "рандомный сабмит"),
     ])
     .await?;
 

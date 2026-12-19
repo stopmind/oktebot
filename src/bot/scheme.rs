@@ -7,6 +7,7 @@ use crate::{
         router::{HandlerOptions, PrivilegeLevel, Router},
         session::SessionState,
         support::*,
+        submissions::*,
         *,
     },
     states, w,
@@ -89,6 +90,7 @@ pub fn scheme() -> Router {
             .required_privilege(PrivilegeLevel::SuperAdmin))
         .command("notify", w!(on_notify_command), HandlerOptions::empty()
             .required_privilege(PrivilegeLevel::SuperAdmin))
+        .command("random", w!(on_random_command), HandlerOptions::empty())
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())
         .callback(HELP_CALLBACK, w!(on_help_callback), HandlerOptions::empty())
