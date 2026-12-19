@@ -4,7 +4,7 @@ use crate::{
         args::Mention,
         scheme::{CANCEL_CALLBACK, MENU_CALLBACK},
     },
-    model::users::Users,
+    model::internal::Internal,
 };
 use anyhow::bail;
 use std::fmt::Write;
@@ -22,7 +22,7 @@ pub fn cancel_button() -> InlineKeyboardButton {
     InlineKeyboardButton::callback("Отмена", CANCEL_CALLBACK)
 }
 
-pub async fn resolve_mention(users: &Users, mention: &Mention) -> AResult<Vec<UserId>> {
+pub async fn resolve_mention(users: &Internal, mention: &Mention) -> AResult<Vec<UserId>> {
     let results = match mention {
         Mention::Username(username) => users.resolve_username(username).await?.map(|id| vec![id]),
         Mention::UserId(id) => users.user_exist(*id).await?.then(|| vec![*id]),
@@ -42,7 +42,7 @@ pub async fn user_not_found(bot: &Bot, chat_id: ChatId) -> AResult<()> {
 
 pub async fn multiple_users_found(
     bot: &Bot,
-    users: &Users,
+    users: &Internal,
     chat_id: ChatId,
     users_id: impl Iterator<Item = UserId>,
 ) -> AResult<()> {
@@ -58,7 +58,7 @@ pub async fn multiple_users_found(
 
 pub async fn get_exactly_one_user(
     bot: &Bot,
-    users: &Users,
+    users: &Internal,
     chat_id: ChatId,
     mention: &Mention,
 ) -> AResult<UserId> {

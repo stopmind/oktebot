@@ -17,7 +17,7 @@ use crate::{
     config::Config,
     db::{Database, DropId, Role},
     fmt_callback,
-    model::users::Users,
+    model::internal::Internal,
 };
 use log::error;
 use std::{fmt::Write, iter};
@@ -34,7 +34,7 @@ use teloxide::{
 async fn unit_info(
     bot: &Bot,
     db: &Database,
-    users: &Users,
+    users: &Internal,
     config: &Config,
     user_id: UserId,
     chat_id: ChatId,
@@ -159,7 +159,7 @@ pub async fn on_unit_info_command(
     unit_info(
         &ctx.bot,
         &ctx.db,
-        &ctx.users,
+        &ctx.internal,
         &ctx.config,
         info.from.id,
         info.chat.id,
@@ -177,7 +177,7 @@ pub async fn on_unit_info_callback(
     unit_info(
         &ctx.bot,
         &ctx.db,
-        &ctx.users,
+        &ctx.internal,
         &ctx.config,
         info.from.id,
         chat_id,
@@ -193,7 +193,7 @@ pub async fn on_unit_join_callback(
     _: (),
 ) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    if ctx.users.give_role(info.from.id, Role::OknoUnit).await? {
+    if ctx.internal.give_role(info.from.id, Role::OknoUnit).await? {
         ctx.bot
             .send_message(chat_id, "Вы стали OknoUnit!")
             .reply_markup(InlineKeyboardMarkup::new([[
@@ -213,10 +213,10 @@ pub async fn on_unit_accept_report_callback(
     let message_id = info.message.id();
 
     let unit_id = UserId(unit_id);
-    let user_names = ctx.users.get_user_names(unit_id).await?;
+    let user_names = ctx.internal.get_user_names(unit_id).await?;
 
     if ctx.db.mark_drop_completed(drop_id, unit_id).await? {
-        let new_rep = ctx.users.add_reputation(unit_id, rep_count).await?;
+        let new_rep = ctx.internal.add_reputation(unit_id, rep_count).await?;
         ctx.bot.send_message(
             chat.id,
             format!("Дроп был отмечен как выполненный для {user_names}.\nОбновленная репутация: {new_rep}"),
@@ -385,7 +385,7 @@ pub async fn on_drop_command(
 
     let mut request = ctx.bot.send_message(UserId(0), text).reply_markup(markup);
 
-    for unit in ctx.users.get_users_with_role(Role::OknoUnit).await? {
+    for unit in ctx.internal.get_users_with_role(Role::OknoUnit).await? {
         request.chat_id = unit.into();
         let res = request.send_ref().await;
 

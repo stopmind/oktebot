@@ -26,6 +26,7 @@ pub struct Config {
     pub db_url: String,
     pub token: String,
     pub support_chat: ChatId,
+    pub submissions_chat: ChatId,
     pub itch_token: String,
     pub banners: Banners,
     pub internal_api_socket_path: Arc<Path>,

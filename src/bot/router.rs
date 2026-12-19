@@ -5,7 +5,7 @@ use crate::{
         args::{CallbackParsingState, CommandParsingState, HandlerArgs},
         invalid_usage_message, profile,
     },
-    model::users::Users,
+    model::internal::Internal,
 };
 use anyhow::bail;
 use futures::{FutureExt, future::BoxFuture};
@@ -63,7 +63,7 @@ impl HandlerOptions {
     pub async fn check(
         &self,
         bot: &Bot,
-        users: &Users,
+        users: &Internal,
         chat: &Chat,
         user_id: UserId,
     ) -> anyhow::Result<bool> {
@@ -283,7 +283,7 @@ impl Router {
             return Ok(());
         };
 
-        if let Err(err) = profile::check_username(&ctx.users, &from).await {
+        if let Err(err) = profile::check_username(&ctx.internal, &from).await {
             error!("failed update user names: {:?}", err);
         }
 
@@ -315,7 +315,7 @@ impl Router {
 
             let allowed = handler
                 .opts
-                .check(&ctx.bot, &ctx.users, &chat, from.id)
+                .check(&ctx.bot, &ctx.internal, &chat, from.id)
                 .await?;
 
             if allowed {
@@ -368,7 +368,7 @@ impl Router {
 
         let allowed = handler
             .opts
-            .check(&ctx.bot, &ctx.users, info.message.chat(), info.from.id)
+            .check(&ctx.bot, &ctx.internal, info.message.chat(), info.from.id)
             .await?;
 
         if allowed {

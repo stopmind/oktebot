@@ -3,7 +3,7 @@ mod config;
 mod db;
 pub mod model;
 
-use crate::{bot::start_bot, config::Config, db::Database, model::users::Users};
+use crate::{bot::start_bot, config::Config, db::Database, model::internal::Internal};
 use log::{LevelFilter, error};
 use std::{env, sync::Arc};
 
@@ -20,9 +20,9 @@ async fn start() -> anyhow::Result<()> {
     let config = Arc::new(Config::read(config_path)?);
 
     let db = Arc::new(Database::open(&config.db_url).await?);
-    let users = Users::new(&config);
+    let internal = Internal::new(&config);
 
-    start_bot(config, db, users).await
+    start_bot(config, db, internal).await
 }
 
 #[tokio::main()]

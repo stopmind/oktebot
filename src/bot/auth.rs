@@ -7,7 +7,7 @@ use teloxide::{
 };
 
 pub async fn on_auth_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
-    if !ctx.users.user_exist(info.from.id).await? {
+    if !ctx.internal.user_exist(info.from.id).await? {
         ctx.bot
             .send_message(
                 info.chat.id,
@@ -20,7 +20,7 @@ pub async fn on_auth_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> any
         return Ok(());
     }
 
-    match ctx.users.request_token(info.from.id).await {
+    match ctx.internal.request_token(info.from.id).await {
         Ok(token) => {
             let msg = format!("Ваш токен: <code>{token}</code>, его время действия ограничено!");
             ctx.bot
@@ -50,7 +50,7 @@ pub async fn on_deactivate_command(
     info: &CommandInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    ctx.users.revoke_token(info.from.id).await?;
+    ctx.internal.revoke_token(info.from.id).await?;
     ctx.bot
         .send_message(info.chat.id, "Ваш токен отозван.")
         .await?;

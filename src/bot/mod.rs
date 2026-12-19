@@ -11,7 +11,7 @@ use crate::{
     },
     config::Config,
     db::Database,
-    model::users::Users,
+    model::internal::Internal,
 };
 use log::{error, info};
 use std::sync::Arc;
@@ -33,6 +33,7 @@ pub mod scheme;
 pub mod session;
 pub mod support;
 pub mod utils;
+mod events;
 
 pub struct BotContext {
     pub bot: Bot,
@@ -42,10 +43,10 @@ pub struct BotContext {
     pub me: Me,
     pub sessions: Sessions,
     pub limiter: Arc<Limiter>,
-    pub users: Users,
+    pub internal: Internal,
 }
 
-pub async fn start_bot(config: Arc<Config>, db: Arc<Database>, users: Users) -> anyhow::Result<()> {
+pub async fn start_bot(config: Arc<Config>, db: Arc<Database>, inernal: Internal) -> anyhow::Result<()> {
     info!("starting bot...");
 
     let bot = Bot::new(config.token.clone());
@@ -81,10 +82,10 @@ pub async fn start_bot(config: Arc<Config>, db: Arc<Database>, users: Users) -> 
         me,
         sessions: Sessions::default(),
         limiter,
-        users,
+        internal: inernal,
     });
 
-    tokio::spawn(profile::notifications_worker(ctx.clone()));
+    tokio::spawn(events::events_worker(ctx.clone()));
 
     let router = Arc::new(scheme());
     router.handle_updates(ctx).await;
@@ -121,7 +122,7 @@ pub async fn on_cancel_callback(
 pub async fn send_help_message(
     bot: &Bot,
     chat_id: ChatId,
-    users: &Users,
+    users: &Internal,
     user_id: UserId,
 ) -> anyhow::Result<()> {
     let is_superadmin = users.is_super_admin(user_id).await?;
@@ -185,12 +186,12 @@ pub async fn on_help_callback(
     _args: (),
 ) -> anyhow::Result<()> {
     let chat_id = info.message.chat().id;
-    send_help_message(&ctx.bot, chat_id, &ctx.users, info.from.id).await?;
+    send_help_message(&ctx.bot, chat_id, &ctx.internal, info.from.id).await?;
     Ok(())
 }
 
 pub async fn on_help_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
-    send_help_message(&ctx.bot, info.chat.id, &ctx.users, info.from.id).await?;
+    send_help_message(&ctx.bot, info.chat.id, &ctx.internal, info.from.id).await?;
     Ok(())
 }
 
@@ -217,7 +218,7 @@ pub async fn main_menu(
     bot: &Bot,
     config: &Config,
     chat: &Chat,
-    users: &Users,
+    users: &Internal,
     user_id: UserId,
 ) -> anyhow::Result<()> {
     let text = "\
@@ -263,7 +264,7 @@ pub async fn on_main_menu_command(
     info: &CommandInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.users, info.from.id).await
+    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.internal, info.from.id).await
 }
 
 pub async fn on_main_menu_callback(
@@ -275,7 +276,7 @@ pub async fn on_main_menu_callback(
         &ctx.bot,
         &ctx.config,
         info.message.chat(),
-        &ctx.users,
+        &ctx.internal,
         info.from.id,
     )
     .await?;

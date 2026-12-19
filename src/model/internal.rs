@@ -17,9 +17,27 @@ use tokio::sync::{
     broadcast::{Receiver, Sender},
 };
 
-pub struct Users {
+
+#[derive(Debug, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Submission {
+    pub id: i32,
+    pub user_id: Option<UserId>,
+    pub name: String,
+    pub link: String,
+    pub author: String,
+    pub additional_info: Option<String>,
+}
+
+#[derive(Deserialize, Clone)]
+pub enum Event {
+    Notification(Notification),
+    Submit(Submission),
+}
+
+pub struct Internal {
     client: Client,
-    notifications_receiver: Receiver<Notification>,
+    events_receiver: Receiver<Event>,
 }
 
 #[derive(Deserialize)]
@@ -70,9 +88,9 @@ impl<T> UsersResultExt<T> for reqwest::Result<T> {
     }
 }
 
-async fn connect_to_notifications_websocket(client: &Client) -> AResult<WebSocket> {
+async fn connect_to_events_websocket(client: &Client) -> AResult<WebSocket> {
     client
-        .get("ws://_/notifications_ws")
+        .get("ws://_/events_ws")
         .upgrade()
         .send()
         .await?
@@ -83,7 +101,7 @@ async fn connect_to_notifications_websocket(client: &Client) -> AResult<WebSocke
 
 async fn listen_notifications(
     websocket: &mut WebSocket,
-    sender: &Sender<Notification>,
+    sender: &Sender<Event>,
 ) -> AResult<()> {
     while let Some(message) = websocket.try_next().await? {
         if let Message::Text(text) = message {
@@ -95,8 +113,8 @@ async fn listen_notifications(
     Ok(())
 }
 
-async fn notifications_worker(client: Client, sender: Sender<Notification>) {
-    let mut websocket = match connect_to_notifications_websocket(&client).await {
+async fn events_worker(client: Client, sender: Sender<Event>) {
+    let mut websocket = match connect_to_events_websocket(&client).await {
         Ok(websocket) => websocket,
         Err(err) => {
             error!("error connecting to notifications websocket: {}", err);
@@ -109,7 +127,7 @@ async fn notifications_worker(client: Client, sender: Sender<Notification>) {
     }
 }
 
-impl Users {
+impl Internal {
     pub fn new(config: &Config) -> Self {
         let client = Client::builder()
             .unix_socket(config.internal_api_socket_path.clone())
@@ -118,16 +136,16 @@ impl Users {
 
         let (sender, receiver) = broadcast::channel(20);
 
-        tokio::spawn(notifications_worker(client.clone(), sender));
+        tokio::spawn(events_worker(client.clone(), sender));
 
         Self {
             client,
-            notifications_receiver: receiver,
+            events_receiver: receiver,
         }
     }
 
-    pub fn get_notifications_receiver(&self) -> Receiver<Notification> {
-        self.notifications_receiver.resubscribe()
+    pub fn get_event_receiver(&self) -> Receiver<Event> {
+        self.events_receiver.resubscribe()
     }
 
     pub async fn is_super_admin(&self, user_id: UserId) -> AResult<bool> {
