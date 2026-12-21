@@ -17,7 +17,6 @@ use tokio::sync::{
     broadcast::{Receiver, Sender},
 };
 
-
 #[derive(Debug, Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Submission {
@@ -99,10 +98,7 @@ async fn connect_to_events_websocket(client: &Client) -> AResult<WebSocket> {
         .map_err(Into::into)
 }
 
-async fn listen_notifications(
-    websocket: &mut WebSocket,
-    sender: &Sender<Event>,
-) -> AResult<()> {
+async fn listen_notifications(websocket: &mut WebSocket, sender: &Sender<Event>) -> AResult<()> {
     while let Some(message) = websocket.try_next().await? {
         if let Message::Text(text) = message {
             let notification = serde_json::from_str(&text)?;
@@ -125,6 +121,13 @@ async fn events_worker(client: Client, sender: Sender<Event>) {
     if let Err(err) = listen_notifications(&mut websocket, &sender).await {
         error!("error listening notifications: {}", err);
     }
+}
+
+pub enum RespectResult {
+    LimitReached,
+    SubjectNotFound,
+    TargetNotFound,
+    Ok,
 }
 
 impl Internal {
@@ -463,6 +466,68 @@ impl Internal {
             .await
             .map_err(Into::into)
     }
+
+    pub async fn respect_user(&self, subject: UserId, target: UserId) -> AResult<RespectResult> {
+        let response = self
+            .client
+            .post(format!("http://_/users/{subject}/add_respect_usage"))
+            .send()
+            .await?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(RespectResult::SubjectNotFound);
+        }
+
+        let limit: bool = response.error_for_status()?.json().await?;
+
+        if limit {
+            return Ok(RespectResult::LimitReached);
+        };
+
+        let response = self
+            .client
+            .post(format!("http://_/users/{target}/respect"))
+            .send()
+            .await?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(RespectResult::TargetNotFound);
+        }
+
+        response.error_for_status()?;
+        Ok(RespectResult::Ok)
+    }
+
+    pub async fn disrespect_user(&self, subject: UserId, target: UserId) -> AResult<RespectResult> {
+        let response = self
+            .client
+            .post(format!("http://_/users/{subject}/add_disrespect_usage"))
+            .send()
+            .await?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(RespectResult::SubjectNotFound);
+        }
+
+        let limit: bool = response.error_for_status()?.json().await?;
+
+        if limit {
+            return Ok(RespectResult::LimitReached);
+        };
+
+        let response = self
+            .client
+            .post(format!("http://_/users/{target}/disrespect"))
+            .send()
+            .await?;
+
+        if response.status() == StatusCode::NOT_FOUND {
+            return Ok(RespectResult::TargetNotFound);
+        }
+
+        response.error_for_status()?;
+        Ok(RespectResult::Ok)
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -481,4 +546,5 @@ pub struct UserInfo {
     pub github: Option<String>,
     pub boosty: Option<String>,
     pub site: Option<String>,
+    pub respect: i32,
 }

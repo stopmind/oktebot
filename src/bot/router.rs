@@ -326,7 +326,7 @@ impl Router {
                     from,
                     chat,
                     text,
-                    reply_to_message
+                    reply_to_message,
                 };
                 (handler.func)(ctx, &info).await?;
             }

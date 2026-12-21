@@ -6,8 +6,8 @@ use crate::{
         profile::*,
         router::{HandlerOptions, PrivilegeLevel, Router},
         session::SessionState,
-        support::*,
         submissions::*,
+        support::*,
         *,
     },
     states, w,
@@ -98,6 +98,8 @@ pub fn scheme() -> Router {
         .command("bandcamp", w!(on_bandcamp_command), HandlerOptions::empty())
         .command("github", w!(on_github_command), HandlerOptions::empty())
         .command("boosty", w!(on_boosty_command), HandlerOptions::empty())
+        .command("respect", w!(on_respect_command), HandlerOptions::empty())
+        .command("disrespect", w!(on_disrespect_command), HandlerOptions::empty())
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())
         .callback(HELP_CALLBACK, w!(on_help_callback), HandlerOptions::empty())

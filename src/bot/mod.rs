@@ -1,13 +1,18 @@
-use crate::{bot::{
-    index::{ItchApi, Limiter},
-    router::{CallbackInfo, CommandInfo},
-    scheme::{
-        HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
-        TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
+use crate::{
+    bot::{
+        index::{ItchApi, Limiter},
+        router::{CallbackInfo, CommandInfo},
+        scheme::{
+            HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
+            TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
+        },
+        session::{SessionState, Sessions},
+        utils::menu_button,
     },
-    session::{SessionState, Sessions},
-    utils::menu_button,
-}, config::Config, db::Database, model::internal::Internal, w};
+    config::Config,
+    db::Database,
+    model::internal::Internal,
+};
 use log::{error, info};
 use std::sync::Arc;
 use teloxide::{
@@ -17,20 +22,19 @@ use teloxide::{
         BotCommand, Chat, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me, ParseMode,
     },
 };
-use crate::bot::router::HandlerOptions;
 
 mod args;
 mod auth;
+mod events;
 pub mod index;
 mod oknounit;
 pub mod profile;
 mod router;
 pub mod scheme;
 pub mod session;
+mod submissions;
 pub mod support;
 pub mod utils;
-mod events;
-mod submissions;
 
 pub struct BotContext {
     pub bot: Bot,
@@ -43,7 +47,11 @@ pub struct BotContext {
     pub internal: Internal,
 }
 
-pub async fn start_bot(config: Arc<Config>, db: Arc<Database>, inernal: Internal) -> anyhow::Result<()> {
+pub async fn start_bot(
+    config: Arc<Config>,
+    db: Arc<Database>,
+    inernal: Internal,
+) -> anyhow::Result<()> {
     info!("starting bot...");
 
     let bot = Bot::new(config.token.clone());
@@ -277,7 +285,14 @@ pub async fn on_main_menu_command(
     info: &CommandInfo,
     _: (),
 ) -> anyhow::Result<()> {
-    main_menu(&ctx.bot, &ctx.config, &info.chat, &ctx.internal, info.from.id).await
+    main_menu(
+        &ctx.bot,
+        &ctx.config,
+        &info.chat,
+        &ctx.internal,
+        info.from.id,
+    )
+    .await
 }
 
 pub async fn on_main_menu_callback(

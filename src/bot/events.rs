@@ -1,12 +1,11 @@
-use std::borrow::Cow;
-use crate::bot::BotContext;
+use crate::{
+    bot::BotContext,
+    model::internal::{Event, Notification, Submission},
+};
 use log::error;
-use std::sync::Arc;
-use teloxide::payloads::SendMessageSetters;
-use teloxide::prelude::Requester;
-use teloxide::types::ParseMode;
+use std::{borrow::Cow, sync::Arc};
+use teloxide::{payloads::SendMessageSetters, prelude::Requester, types::ParseMode};
 use tokio::sync::broadcast::error::RecvError;
-use crate::model::internal::{Event, Notification, Submission};
 
 async fn send_notification(ctx: &BotContext, notification: Notification) {
     let text = format!("<b>{}</b>\n\n{}", notification.title, notification.body);
@@ -14,7 +13,8 @@ async fn send_notification(ctx: &BotContext, notification: Notification) {
         .bot
         .send_message(notification.user_id, text)
         .parse_mode(ParseMode::Html)
-        .await {
+        .await
+    {
         error!("Failed to send user notification: {}", err);
     }
 }
@@ -25,10 +25,7 @@ async fn send_submit(ctx: &BotContext, submission: Submission) {
         submission.name,
         submission.author,
         if let Some(info) = submission.additional_info {
-            Cow::Owned(
-                info.replace('<', ";lt")
-                    .replace('>', ";gt")
-            )
+            Cow::Owned(info.replace('<', ";lt").replace('>', ";gt"))
         } else {
             Cow::Borrowed("<i>Нет описания.</i>")
         },
@@ -38,7 +35,8 @@ async fn send_submit(ctx: &BotContext, submission: Submission) {
         .bot
         .send_message(ctx.config.submissions_chat, text)
         .parse_mode(ParseMode::Html)
-        .await {
+        .await
+    {
         error!("Failed to send submit notification: {}", err);
     }
 }
@@ -49,7 +47,7 @@ pub async fn events_worker(ctx: Arc<BotContext>) {
         match receiver.recv().await {
             Ok(Event::Notification(notification)) => {
                 send_notification(&ctx, notification).await;
-            },
+            }
             Ok(Event::Submit(submission)) => {
                 send_submit(&ctx, submission).await;
             }

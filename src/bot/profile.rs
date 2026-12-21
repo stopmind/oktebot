@@ -8,25 +8,24 @@ use crate::{
             BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
         },
         session::{SessionState, Sessions},
+        utils,
         utils::{get_exactly_one_user, menu_button},
     },
     config::Config,
     db::Role,
     fmt_callback,
-    model::internal::{Internal, UserAlreadyExist, UserNotFound},
+    model::internal::{Internal, RespectResult, UserAlreadyExist, UserInfo, UserNotFound},
 };
 use std::{fmt::Write, iter, str::FromStr};
 use teloxide::{
     Bot,
-    payloads::{SendMessageSetters, SendPhotoSetters},
+    payloads::{SendMessageSetters, SendPhotoSetters, SetMessageReactionSetters},
     requests::Requester,
     types::{
         Chat, ChatId, InlineKeyboardButton, InlineKeyboardButtonKind, InlineKeyboardMarkup,
-        InputFile, Message, ParseMode, User, UserId,
+        InputFile, Message, ParseMode, ReactionType, User, UserId,
     },
 };
-use crate::bot::utils;
-use crate::model::internal::UserInfo;
 
 pub async fn check_username(users: &Internal, user: &User) -> AResult<()> {
     users
@@ -155,7 +154,11 @@ async fn send_profile(
         writeln!(text, "> Bio: {bio}")?;
     }
 
-    writeln!(text, "> Reputation: {} ⚡", info.reputation)?;
+    writeln!(
+        text,
+        "> Reputation: {} ⚡\n> Respect: {}",
+        info.reputation, info.respect
+    )?;
 
     for role in info.roles {
         writeln!(text, "> {role}")?;
@@ -583,14 +586,17 @@ pub async fn on_notify_targets(
             return Ok(());
         };
 
-        let user_id = get_exactly_one_user(&ctx.bot, &ctx.internal, message.chat.id, &mention).await?;
+        let user_id =
+            get_exactly_one_user(&ctx.bot, &ctx.internal, message.chat.id, &mention).await?;
         users.push(user_id);
     }
 
     ctx.sessions.set(user.id, SessionState::Empty);
 
     for user_id in users {
-        ctx.internal.send_notification(user_id, &title, &body).await?;
+        ctx.internal
+            .send_notification(user_id, &title, &body)
+            .await?;
     }
 
     ctx.bot
@@ -601,34 +607,40 @@ pub async fn on_notify_targets(
 
 macro_rules! link_command_handler {
     ($name:ident => $link:ident) => {
-        pub async fn $name(
-            ctx: &BotContext,
-            info: &CommandInfo,
-            _: (),
-        ) -> anyhow::Result<()> {
-            let user_id = if let Some(user) = info.reply_to_message.as_ref().and_then(|m| m.from.as_ref()) {
-                user.id
-            } else {
-                let args = get_args(&info.text).trim_end();
-                if let Ok(mention) = Mention::from_str(args) {
-                    utils::get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention).await?
+        pub async fn $name(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+            let user_id =
+                if let Some(user) = info.reply_to_message.as_ref().and_then(|m| m.from.as_ref()) {
+                    user.id
                 } else {
-                    ctx.bot.send_message(info.chat.id, "Некорректное использование команды.").await?;
-                    return Ok(());
-                }
-            };
+                    let args = get_args(&info.text).trim_end();
+                    if let Ok(mention) = Mention::from_str(args) {
+                        utils::get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention)
+                            .await?
+                    } else {
+                        ctx.bot
+                            .send_message(info.chat.id, "Некорректное использование команды.")
+                            .await?;
+                        return Ok(());
+                    }
+                };
 
             let res = ctx.internal.get_user_info(user_id).await;
             let link = match res {
                 Err(err) if err.is::<UserNotFound>() => {
-                    ctx.bot.send_message(info.chat.id, "У пользователя нет профиля.").await?;
+                    ctx.bot
+                        .send_message(info.chat.id, "У пользователя нет профиля.")
+                        .await?;
                     return Ok(());
                 }
-                Ok(UserInfo { $link: Some(link), ..}) => link,
+                Ok(UserInfo {
+                    $link: Some(link), ..
+                }) => link,
                 Ok(..) => {
-                    ctx.bot.send_message(info.chat.id, "У пользователя не указана эта ссылка.").await?;
+                    ctx.bot
+                        .send_message(info.chat.id, "У пользователя не указана эта ссылка.")
+                        .await?;
                     return Ok(());
-                },
+                }
                 Err(err) => return Err(err),
             };
 
@@ -645,3 +657,82 @@ link_command_handler!(on_soundcloud_command => soundcloud);
 link_command_handler!(on_bandcamp_command => bandcamp);
 link_command_handler!(on_github_command => github);
 link_command_handler!(on_boosty_command => boosty);
+
+async fn respect_command_base<'a, F>(
+    ctx: &'a BotContext,
+    info: &CommandInfo,
+    action: fn(&'a Internal, UserId, UserId) -> F,
+) -> AResult<()>
+where
+    F: Future<Output = AResult<RespectResult>> + Send + Sync + 'a,
+{
+    let user_id = if let Some(user) = info.reply_to_message.as_ref().and_then(|m| m.from.as_ref()) {
+        user.id
+    } else {
+        let args = get_args(&info.text).trim_end();
+        if let Ok(mention) = Mention::from_str(args) {
+            get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention).await?
+        } else {
+            ctx.bot
+                .send_message(info.chat.id, "Некорректное использование команды.")
+                .await?;
+            return Ok(());
+        }
+    };
+
+    if user_id == info.from.id {
+        ctx.bot
+            .set_message_reaction(info.chat.id, info.message_id)
+            .reaction([ReactionType::Emoji {
+                emoji: "💔".to_string(),
+            }])
+            .await?;
+        return Ok(());
+    }
+
+    let result = action(&ctx.internal, info.from.id, user_id).await?;
+
+    let emoji = match result {
+        RespectResult::LimitReached => "😭",
+        RespectResult::Ok => "👌",
+        RespectResult::SubjectNotFound => {
+            ctx.bot
+                .send_message(
+                    info.chat.id,
+                    "Пользователь не имеет профиля, так что ему нельзя выразить респект.",
+                )
+                .await?;
+            return Ok(());
+        }
+        RespectResult::TargetNotFound => {
+            ctx.bot
+                .send_message(
+                    info.chat.id,
+                    "Чтобы выразить респект, нужно создать профиль.",
+                )
+                .await?;
+            return Ok(());
+        }
+    };
+
+    ctx.bot
+        .set_message_reaction(info.chat.id, info.message_id)
+        .reaction([ReactionType::Emoji {
+            emoji: emoji.to_string(),
+        }])
+        .await?;
+
+    Ok(())
+}
+
+pub async fn on_respect_command(ctx: &BotContext, info: &CommandInfo, _: ()) -> anyhow::Result<()> {
+    respect_command_base(ctx, info, Internal::respect_user).await
+}
+
+pub async fn on_disrespect_command(
+    ctx: &BotContext,
+    info: &CommandInfo,
+    _: (),
+) -> anyhow::Result<()> {
+    respect_command_base(ctx, info, Internal::disrespect_user).await
+}
