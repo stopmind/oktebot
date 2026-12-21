@@ -6,7 +6,6 @@ use teloxide::prelude::UserId;
 pub enum SessionState {
     #[default]
     Empty,
-    WaitBioMessage,
     WaitSupportMessage {
         category: SupportCategory,
     },

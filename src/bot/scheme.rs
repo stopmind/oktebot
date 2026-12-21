@@ -15,7 +15,6 @@ use crate::{
 
 pub const CANCEL_CALLBACK: &str = "cancel";
 pub const HELP_CALLBACK: &str = "help";
-pub const BIO_CALLBACK: &str = "bio";
 pub const PROFILE_CALLBACK_PREFIX: &str = "profile";
 pub const SUPPORT_SELECTED_CALLBACK_PREFIX: &str = "support-selected";
 pub const UNIT_JOIN_CALLBACK: &str = "unit-join";
@@ -41,7 +40,6 @@ pub fn scheme() -> Router {
     router
         .state(states! {
             SessionState::WaitUnitReport { drop_id } => on_unit_report_message([user], drop_id),
-            SessionState::WaitBioMessage => on_bio_message([user]),
             SessionState::WaitSupportMessage { category } => on_support_message([user], category),
             SessionState::WaitIndexUrl => on_index_url_message([user]),
             SessionState::WaitNotificationBody { title } => on_notify_body([user], title),
@@ -54,8 +52,6 @@ pub fn scheme() -> Router {
         .command("support", w!(on_support_command), HandlerOptions::empty()
             .only_private(true)
             .check_blacklist(true))
-        .command("bio", w!(on_bio_command), HandlerOptions::empty()
-            .only_private(true))
         .command("help", w!(on_help_command), HandlerOptions::empty())
         .command("info", w!(on_info_command), HandlerOptions::empty())
         .command("me", w!(on_me_command), HandlerOptions::empty())
@@ -103,8 +99,6 @@ pub fn scheme() -> Router {
 
         .callback(CANCEL_CALLBACK, w!(on_cancel_callback), HandlerOptions::empty())
         .callback(HELP_CALLBACK, w!(on_help_callback), HandlerOptions::empty())
-        .callback(BIO_CALLBACK, w!(on_bio_callback), HandlerOptions::empty()
-            .only_private(true))
         .callback(MENU_CALLBACK, w!(on_main_menu_callback),HandlerOptions::empty()
             .only_private(true)
             .remove_old_message(true))

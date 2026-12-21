@@ -253,17 +253,6 @@ impl Internal {
         Ok(())
     }
 
-    pub async fn set_bio(&self, user_id: UserId, bio: Option<&str>) -> AResult<()> {
-        self.client
-            .post(format!("http://_/users/{user_id}/bio"))
-            .json(&bio)
-            .send()
-            .await?
-            .error_for_status()
-            .not_found_user()?;
-        Ok(())
-    }
-
     pub async fn get_user_info(&self, user_id: UserId) -> AResult<UserInfo> {
         self.client
             .get(format!("http://_/users/{user_id}"))

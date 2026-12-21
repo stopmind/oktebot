@@ -5,9 +5,9 @@ use crate::{
         args::{Mention, get_args},
         router::{CallbackInfo, CommandInfo},
         scheme::{
-            BIO_CALLBACK, CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
+            CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
         },
-        session::{SessionState, Sessions},
+        session::{SessionState},
         utils,
         utils::{get_exactly_one_user, menu_button},
     },
@@ -16,13 +16,13 @@ use crate::{
     fmt_callback,
     model::internal::{Internal, RespectResult, UserAlreadyExist, UserInfo, UserNotFound},
 };
-use std::{fmt::Write, iter, str::FromStr};
+use std::{fmt::Write, str::FromStr};
 use teloxide::{
     Bot,
     payloads::{SendMessageSetters, SendPhotoSetters, SetMessageReactionSetters},
     requests::Requester,
     types::{
-        Chat, ChatId, InlineKeyboardButton, InlineKeyboardButtonKind, InlineKeyboardMarkup,
+        Chat, ChatId, InlineKeyboardButton, InlineKeyboardMarkup,
         InputFile, Message, ParseMode, ReactionType, User, UserId,
     },
 };
@@ -33,93 +33,6 @@ pub async fn check_username(users: &Internal, user: &User) -> AResult<()> {
         .await?;
 
     Ok(())
-}
-
-async fn bio(
-    bot: &Bot,
-    sessions: &Sessions,
-    user_id: UserId,
-    chat: &Chat,
-    users: &Internal,
-) -> anyhow::Result<()> {
-    if !users.user_exist(user_id).await? {
-        bot.send_message(chat.id, "У вас нет профиля.").await?;
-        return Ok(());
-    }
-
-    sessions.set(user_id, SessionState::WaitBioMessage);
-
-    bot.send_message(
-        chat.id,
-        "Отправьте описание для профиля следующим сообщением.",
-    )
-    .reply_markup(InlineKeyboardMarkup::new([[InlineKeyboardButton::new(
-        "Отмена",
-        InlineKeyboardButtonKind::CallbackData(CANCEL_CALLBACK.to_string()),
-    )]]))
-    .await?;
-    Ok(())
-}
-
-pub async fn on_bio_command(ctx: &BotContext, info: &CommandInfo, _args: ()) -> anyhow::Result<()> {
-    bio(
-        &ctx.bot,
-        &ctx.sessions,
-        info.from.id,
-        &info.chat,
-        &ctx.internal,
-    )
-    .await?;
-    Ok(())
-}
-
-pub async fn on_bio_callback(ctx: &BotContext, info: &CallbackInfo, _: ()) -> anyhow::Result<()> {
-    bio(
-        &ctx.bot,
-        &ctx.sessions,
-        info.from.id,
-        info.message.chat(),
-        &ctx.internal,
-    )
-    .await?;
-    Ok(())
-}
-
-pub async fn on_bio_message(
-    ctx: &BotContext,
-    message: &Message,
-    (user,): (&User,),
-) -> anyhow::Result<()> {
-    let Some(text) = message.text() else {
-        ctx.bot
-            .send_message(message.chat.id, "Отправьте сообщение с текстом!")
-            .await?;
-        return Ok(());
-    };
-
-    if text.trim().is_empty() {
-        ctx.bot
-            .send_message(message.chat.id, "Описание не может быть пустым! >:(")
-            .await?;
-        return Ok(());
-    }
-
-    ctx.sessions.set(user.id, SessionState::Empty);
-
-    let result = ctx.internal.set_bio(user.id, Some(text)).await;
-    if let Err(error) = result {
-        ctx.bot
-            .send_message(message.chat.id, "Не удалось изменить описание.")
-            .reply_markup(InlineKeyboardMarkup::new([[menu_button()]]))
-            .await?;
-        Err(error)
-    } else {
-        ctx.bot
-            .send_message(message.chat.id, "Описание профиля обновлено.")
-            .reply_markup(InlineKeyboardMarkup::new([[menu_button()]]))
-            .await?;
-        Ok(())
-    }
 }
 
 async fn send_profile(
@@ -165,19 +78,9 @@ async fn send_profile(
     }
 
     bot.send_message(chat_id, text)
-        .reply_markup(InlineKeyboardMarkup::new([iter::chain(
-            is_me.then(|| {
-                InlineKeyboardButton::callback(
-                    if info.bio.is_some() {
-                        "Изменить bio"
-                    } else {
-                        "Добавить bio"
-                    },
-                    BIO_CALLBACK,
-                )
-            }),
+        .reply_markup(InlineKeyboardMarkup::new([
             menu_button.then(|| InlineKeyboardButton::callback("В меню", MENU_CALLBACK)),
-        )]))
+        ]))
         .await?;
     Ok(())
 }
@@ -422,9 +325,9 @@ async fn on_reg(
         Ok(_) => {
             use RegistrationPath::*;
             let msg = if path == OknoUnit {
-                "Вы были зарегистрированы, теперь вы можете стать OknoUnit! Также рекомендуем добавить описание профиля."
+                "Вы были зарегистрированы, теперь вы можете стать OknoUnit! Также рекомендуем добавить описание профиля на https://oknoweb.ru"
             } else {
-                "Вы были зарегистрированы! Рекомендуем добавить описание профиля."
+                "Вы были зарегистрированы! Рекомендуем добавить описание профиля на https://oknoweb.ru"
             };
 
             let mut keyboard = InlineKeyboardMarkup::new([(path == OknoUnit)
@@ -432,7 +335,6 @@ async fn on_reg(
 
             keyboard = keyboard.append_row(
                 [
-                    Some(InlineKeyboardButton::callback("Добавить bio", BIO_CALLBACK)),
                     (path != Command).then(menu_button),
                 ]
                 .into_iter()
