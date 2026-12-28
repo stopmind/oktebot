@@ -519,10 +519,7 @@ macro_rules! link_command_handler {
                         utils::get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention)
                             .await?
                     } else {
-                        ctx.bot
-                            .send_message(info.chat.id, "Некорректное использование команды.")
-                            .await?;
-                        return Ok(());
+                        info.from.id
                     }
                 };
 
