@@ -1,17 +1,20 @@
 use crate::{
     AResult,
     bot::{
+        BotContext,
         args::Mention,
         scheme::{CANCEL_CALLBACK, MENU_CALLBACK},
     },
     model::internal::Internal,
 };
 use anyhow::bail;
+use reqwest::Client;
+use serde_json::json;
 use std::fmt::Write;
 use teloxide::{
     Bot,
     requests::Requester,
-    types::{ChatId, InlineKeyboardButton, UserId},
+    types::{Chat, ChatId, ChatKind, InlineKeyboardButton, UserId},
 };
 
 pub fn menu_button() -> InlineKeyboardButton {
@@ -87,4 +90,33 @@ macro_rules! fmt_callback {
             result
         }
     };
+}
+
+const INVALID_USAGE_MSG: &str = "Некорректное использование команды.";
+
+pub async fn invalid_usage(ctx: &BotContext, chat: &Chat, user_id: UserId) -> AResult<()> {
+    if matches!(chat.kind, ChatKind::Private(..)) {
+        ctx.bot.send_message(chat.id, INVALID_USAGE_MSG).await?;
+    } else {
+        let client = Client::new();
+        let url = format!(
+            "https://api.telegram.org/bot{}/sendMessage",
+            ctx.config.token
+        );
+
+        let payload = json!({
+            "chat_id": chat.id.0,
+            "receiver_user_id": user_id.0,
+            "text": INVALID_USAGE_MSG
+        });
+
+        client
+            .post(url)
+            .json(&payload)
+            .send()
+            .await?
+            .error_for_status()?;
+    }
+
+    Ok(())
 }

@@ -3,7 +3,8 @@ use crate::{
     bot::{
         BotContext,
         args::{CallbackParsingState, CommandParsingState, HandlerArgs},
-        invalid_usage_message, profile,
+        profile,
+        utils::invalid_usage,
     },
     model::internal::Internal,
 };
@@ -138,9 +139,7 @@ impl CommandHandler {
                 if let Some(args) = HandlerArgs::parse_from_state(&mut state) {
                     f(ctx, info, args)
                 } else {
-                    invalid_usage_message(&ctx.bot, info.chat.id)
-                        .map(|r| r.map_err(anyhow::Error::from))
-                        .boxed()
+                    invalid_usage(ctx, &info.chat, info.from.id).boxed()
                 }
             }),
         }

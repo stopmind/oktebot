@@ -4,12 +4,10 @@ use crate::{
         BotContext,
         args::{Mention, get_args},
         router::{CallbackInfo, CommandInfo},
-        scheme::{
-            CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK,
-        },
-        session::{SessionState},
+        scheme::{CANCEL_CALLBACK, MENU_CALLBACK, TOP_CALLBACK_PREFIX, UNIT_JOIN_CALLBACK},
+        session::SessionState,
         utils,
-        utils::{get_exactly_one_user, menu_button},
+        utils::{get_exactly_one_user, invalid_usage, menu_button},
     },
     config::Config,
     db::Role,
@@ -22,8 +20,8 @@ use teloxide::{
     payloads::{SendMessageSetters, SendPhotoSetters, SetMessageReactionSetters},
     requests::Requester,
     types::{
-        Chat, ChatId, InlineKeyboardButton, InlineKeyboardMarkup,
-        InputFile, Message, ParseMode, ReactionType, User, UserId,
+        Chat, ChatId, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Message, ParseMode,
+        ReactionType, User, UserId,
     },
 };
 
@@ -79,7 +77,7 @@ async fn send_profile(
 
     bot.send_message(chat_id, text)
         .reply_markup(InlineKeyboardMarkup::new([
-            menu_button.then(|| InlineKeyboardButton::callback("В меню", MENU_CALLBACK)),
+            menu_button.then(|| InlineKeyboardButton::callback("В меню", MENU_CALLBACK))
         ]))
         .await?;
     Ok(())
@@ -333,13 +331,8 @@ async fn on_reg(
             let mut keyboard = InlineKeyboardMarkup::new([(path == OknoUnit)
                 .then(|| InlineKeyboardButton::callback("Стать OknoUnit", UNIT_JOIN_CALLBACK))]);
 
-            keyboard = keyboard.append_row(
-                [
-                    (path != Command).then(menu_button),
-                ]
-                .into_iter()
-                .flatten(),
-            );
+            keyboard =
+                keyboard.append_row([(path != Command).then(menu_button)].into_iter().flatten());
 
             ctx.bot
                 .send_message(chat.id, msg)
@@ -572,10 +565,7 @@ where
         if let Ok(mention) = Mention::from_str(args) {
             get_exactly_one_user(&ctx.bot, &ctx.internal, info.chat.id, &mention).await?
         } else {
-            ctx.bot
-                .send_message(info.chat.id, "Некорректное использование команды.")
-                .await?;
-            return Ok(());
+            return invalid_usage(ctx, &info.chat, info.from.id).await;
         }
     };
 

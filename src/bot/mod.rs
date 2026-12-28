@@ -3,8 +3,8 @@ use crate::{
         index::{ItchApi, Limiter},
         router::{CallbackInfo, CommandInfo},
         scheme::{
-            HELP_CALLBACK, INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK,
-            TOP_CALLBACK, UNIT_INFO_CALLBACK, scheme,
+            INDEX_HELP_CALLBACK, ME_CALLBACK, REG_CALLBACK, SUPPORT_CALLBACK, TOP_CALLBACK,
+            UNIT_INFO_CALLBACK, scheme,
         },
         session::{SessionState, Sessions},
         utils::menu_button,
@@ -16,7 +16,6 @@ use crate::{
 use log::{error, info};
 use std::sync::Arc;
 use teloxide::{
-    RequestError,
     prelude::*,
     types::{
         BotCommand, Chat, InlineKeyboardButton, InlineKeyboardMarkup, InputFile, Me, ParseMode,
@@ -95,18 +94,6 @@ pub async fn start_bot(
     let router = Arc::new(scheme());
     router.handle_updates(ctx).await;
 
-    Ok(())
-}
-
-pub async fn invalid_usage_message(bot: &Bot, chat_id: ChatId) -> Result<(), RequestError> {
-    bot.send_message(
-        chat_id,
-        "Неправильное использование команды. Ознакомьтесь со справкой.",
-    )
-    .reply_markup(InlineKeyboardMarkup::new([[
-        InlineKeyboardButton::callback("Справка", HELP_CALLBACK),
-    ]]))
-    .await?;
     Ok(())
 }
 

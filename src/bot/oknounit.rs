@@ -2,7 +2,6 @@ use crate::{
     bot::{
         BotContext,
         args::get_args,
-        invalid_usage_message,
         router::{CallbackInfo, CommandInfo},
         scheme::{
             CANCEL_CALLBACK, DROPS_HISTORY_CALLBACK, DROPS_HISTORY_CALLBACK_PREFIX, MENU_CALLBACK,
@@ -12,7 +11,7 @@ use crate::{
         session::{SessionState, Sessions},
         support,
         support::SupportCategory,
-        utils::menu_button,
+        utils::{invalid_usage, menu_button},
     },
     config::Config,
     db::{Database, DropId, Role},
@@ -363,7 +362,7 @@ pub async fn on_drop_command(
     };
 
     if link.is_empty() {
-        invalid_usage_message(&ctx.bot, info.chat.id).await?;
+        invalid_usage(ctx, &info.chat, info.from.id).await?;
         return Ok(());
     }
 
