@@ -21,7 +21,7 @@ async fn send_notification(ctx: &BotContext, notification: Notification) {
 
 async fn send_submit(ctx: &BotContext, submission: Submission) {
     let text = format!(
-        "<i>ТОЛЬКО ЧТО БЫЛ ПРИНЯТ НОВЫЙ САБМИТ</i>\n{} by {}\n{}\n<a href=\"https://oknoweb.ru/submissions/{}\">ссылка ссылка ссылка\nссылка ссылка ссылка</a>\n",
+        "<i>ТОЛЬКО ЧТО БЫЛ ПРИНЯТ НОВЫЙ САБМИТ</i>\n{} by {}\n{}\n<a href=\"https://oknoweb.ru/submit/{}\">ссылка ссылка ссылка\nссылка ссылка ссылка</a>\n",
         submission.name,
         submission.author,
         if let Some(info) = submission.additional_info {
